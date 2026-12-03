@@ -1,0 +1,358 @@
+---
+title: "DDR mutations and signature"
+author: "hui.wan"
+date: "2026-09-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=FALSE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+```
+
+# Introduction
+For Figure 3 about DDR:
+- A: landscape of DDR mutations 
+- B: boxplot of mut_burden: mut-vs-wt 
+- B:  boxplot of mut_burden: mut-vs-wt (facet by Subtype)
+- C: Boxplot of signature exposure: mut-vs-wt 
+- Scatter of sample: whehter DDR_mut sample show higher TMB and corresponding signature Exposure
+
+```{r read}
+order_ddr = c('BER', 'NER', 'MMR', 'HR', 'NHEJ', "FA" , "DDR" ,  "DNA replication" ,  "CCC" )
+col_mut_stat = structure(c('grey', 'white'), names = c('Mutated', 'Unmutated'))
+
+df_sum = read_tsv( '0.data/Sample_information.xls') 
+ref_ddr = read_tsv('_ref/DDRgenelist.usedinPaper.tsv')
+plot_file = 'Results/3.DDR/DDR_plot.pptx'
+```
+
+
+## Mutation Landscape (Figure 3A)
+```{r landscape}
+df_ddr_genes = df_sum %>% select(Sample,one_of(order_ddr)) %>% 
+  gather(DDR, mutations, -Sample ) %>% 
+  filter(!is.na(mutations)) %>% 
+   cSplit('mutations', sep = ';', direction = 'long') %>% 
+  mutate(Gene = str_remove_all(mutations, ':.*$'))  %>% 
+  select(-mutations) %>% distinct() %>% 
+  mutate(DDR_mutator = str_c(DDR, Gene, sep = '_')) 
+
+#
+ph_ddr_gene.bysample  = df_ddr_genes %>% select(DDR_mutator, Sample ) %>% 
+  mutate(value = 1) %>% 
+  spread(Sample, value, fill = 0)
+
+ph_ddr_gene.bysubtype  = df_ddr_genes %>% select(DDR_mutator, Sample ) %>% 
+  left_join(phe %>% select(Sample, Subtype)) %>% 
+  filter(Subtype %in% select_subtype) %>% 
+  group_by(DDR_mutator, Subtype) %>% 
+  summarise(N_mutated_sample = n_distinct(Sample)) %>% 
+  left_join(phe %>% filter(Subtype %in% select_subtype) %>% group_by(Subtype) %>% summarise(N_total_sample = n_distinct(Sample))) %>% 
+  mutate(pct = round(N_mutated_sample/N_total_sample * 100, 0)) %>% 
+  select(Subtype, DDR_mutator, pct) %>% 
+  spread(Subtype, pct)
+
+
+gene_in_subtype = df_ddr_genes %>% left_join(phe %>% select(Sample, Subtype)) %>% 
+  group_by(DDR_mutator) %>% summarise(N_subtype = n_distinct(Subtype)) %>% 
+  filter(DDR_mutator %in% ph_ddr_gene.bysubtype$DDR_mutator) %>% 
+  mutate(DDR = str_remove(DDR_mutator, '_.*'),
+         Gene = str_remove(DDR_mutator, '.*_')) %>% 
+  arrange(factor(DDR, levels = order_ddr), -N_subtype)
+
+gene_in_sample = df_ddr_genes %>% left_join(phe %>% select(Sample, Subtype)) %>% 
+  group_by(DDR_mutator) %>% summarise(N_sample = n_distinct(Sample)) %>% 
+  filter(DDR_mutator %in% ph_ddr_gene.bysubtype$DDR_mutator) %>% 
+  mutate(pct_sample = N_sample /nrow(phe) *100) %>% 
+  mutate(DDR = str_remove(DDR_mutator, '_.*'),
+         Gene = str_remove(DDR_mutator, '.*_')) %>% 
+  arrange(factor(DDR, levels = order_ddr), -N_sample, -pct_sample)
+
+
+# statisctic subtype
+subtype_in_sample = df_ddr_genes %>% left_join(phe %>% select(Sample, Subtype)) %>% 
+  group_by(Subtype) %>% summarise(N_sample = n_distinct(Sample)) %>% 
+  filter(Subtype %in% select_subtype) %>% 
+  left_join(phe %>% filter(Subtype %in% select_subtype) %>% group_by(Subtype) %>% summarise(N_total_sample = n_distinct(Sample))) %>% 
+  mutate(pct_sample = N_sample /N_total_sample*100) %>% 
+  arrange(factor(Subtype, levels = order_subtype), -N_sample, -pct_sample)
+
+
+ph_ddr_gene.bysubtype = ph_ddr_gene.bysubtype %>% arrange(factor(DDR_mutator, levels =  gene_in_subtype$DDR_mutator))
+
+mat = ph_ddr_gene.bysubtype %>% column_to_rownames('DDR_mutator') %>% as.matrix()
+mat = mat[,select_subtype]
+library(ComplexHeatmap)
+col1 = circlize::colorRamp2(seq(1, max(mat, na.rm = T), length = 3), c("blue", "#EEEEEE", "red"))
+
+ht <- ComplexHeatmap::Heatmap(mat, col = col1,
+                        name =  'Mut_Freq (%)',
+                        cluster_rows = F, cluster_columns = F, 
+                        rect_gp = gpar(col = "white"), border_gp = gpar(col = "black"),
+                        row_split  = factor(str_remove(ph_ddr_gene.bysubtype$DDR_mutator, '_.*'), levels = order_ddr),
+                        row_labels = gene_in_subtype$Gene,
+                        top_annotation =  columnAnnotation(Mut_freq = anno_barplot(subtype_in_sample$pct_sample)),
+                        right_annotation =  rowAnnotation(Mut_freq = anno_barplot(gene_in_sample$pct_sample))
+                        )
+
+
+pdf('Results/3.DDR/heatmap.DDRgene.pdf', h = 16, w = 7)
+draw(ht)
+dev.off()
+
+```
+
+
+```{r statistic}
+#how many DDR gene are mutated 
+n_distinct(df_ddr_genes$Gene) #93
+
+# how many samples carried DDR mutated genes
+n_distinct(df_ddr_genes$Sample) #479
+
+# which pathways mutated more among samples
+pathway_in_sample = df_ddr_genes %>% left_join(phe %>% select(Sample, Subtype)) %>% 
+  group_by(DDR) %>% summarise(N_sample = n_distinct(Sample)) %>% 
+  mutate(pct_sample = N_sample /nrow(phe) *100) %>% 
+  arrange(-N_sample, -pct_sample)
+
+# which 
+# which pathways mutated more among samples
+sata_gene = df_ddr_genes %>% group_by(Gene) %>%
+  summarise(N_sample = n_distinct(Sample)) %>% 
+  mutate(pct_sample = N_sample /nrow(phe) *100) %>% 
+  arrange( -pct_sample)
+  
+```
+
+
+
+
+
+```{r cor with mutation load }
+
+df.ddr = df_sum %>% mutate(  BER = if_else(is.na(BER), 'Unmutated', 'Mutated'), 
+                             MMR = if_else(is.na(MMR), 'Unmutated', 'Mutated'), 
+                             NER = if_else(is.na(NER), 'Unmutated', 'Mutated'), 
+                            NHEJ = if_else(is.na(NHEJ), 'Unmutated', 'Mutated'), 
+                            HR = if_else(is.na(HR), 'Unmutated', 'Mutated'),
+                            FA = if_else(is.na(FA), 'Unmutated', 'Mutated'),
+                             DDR = if_else(is.na(DDR), 'Unmutated', 'Mutated'),
+                             `DNA replication` = if_else(is.na(`DNA replication`), 'Unmutated', 'Mutated'),
+                             CCC = if_else(is.na(CCC), 'Unmutated', 'Mutated')
+) 
+
+
+
+box_ddr <- function(mydf, yshow){
+  # xshow = 'MMR'
+  # yshow = 'Total_mutations'
+  # mydf = df.ddr.long
+  
+  ymax = mydf %>% pull(yshow)  %>%  quantile(., 0.99, na.rm = T)
+  ggboxplot(mydf %>% filter(!is.na(yshow)), x = 'DDR', y = yshow, 
+            fill = 'Mut_status',  palette = col_mut_stat, 
+            # add = 'jitter', add.params = list(shape = "Mut_status", position = position_jitterdodge(   jitter.width = 0.015, dodge.width = 0.75  ) ),
+            legend = 'right',
+            outlier.shape = NA) +
+    stat_compare_means(aes(group = Mut_status),  method = 'wilcox', label = 'p.signif', label.y = ymax) +
+    coord_cartesian(ylim = c(0,ymax)) + rremove('xlab')
+
+}
+
+df.ddr.long =  df.ddr %>% select(Sample, one_of(order_ddr)) %>% gather(DDR, Mut_status, -Sample) %>% 
+    left_join(df.ddr %>% select(-one_of(order_ddr))) %>% 
+  mutate(Mutation_per_Mb = Total_mutations/3000)
+
+pb_mutN_1 = box_ddr(df.ddr.long,  yshow = 'Mutation_per_Mb') 
+
+
+eoffice::topptx(pb_mutN_1, filename = plot_file, w = 6, h = 2 ,append = T, title = 'DDR pathway' )
+```
+
+
+```{r DDR_mutburden_bySubtype}
+
+box_ddr_bySubtype <- function(mydf, yshow){
+  # xshow = 'MMR'
+  # yshow = 'Total_mutations'
+  
+  #ymax = mydf %>% pull(yshow)  %>%  quantile(., 0.99, na.rm = T)
+  ggboxplot(mydf %>% filter(!is.na(yshow)), x = 'DDR', y = yshow, 
+            fill = 'Mut_status', palette = col_mut_stat,
+            facet.by = 'Subtype', ncol = 2, by.row = F , scale = 'free_y', 
+            legend = 'right',
+            outlier.shape = NA) +
+    stat_compare_means(aes(group = Mut_status),  method = 'wilcox', label = 'p.signif', hide.ns = T) +
+     scale_y_continuous(expand = expansion(mult = c(0.05, 0.18))) +
+    #coord_cartesian(ylim = c(0,ymax)) + 
+    rremove('xlab') + rremove('legend')
+
+}
+
+
+ggboxplot(df.ddr.long %>% filter(Subtype %in% select_subtype) %>% mutate(Subtype = factor(Subtype, levels = select_subtype)),
+          x = 'DDR', y = 'Mutation_per_Mb', 
+            fill = 'Mut_status',  palette = col_mut_stat, x.text.angle = 30,
+          facet.by = 'Subtype', scale = 'free_y', space = 'free_y', independent = 'x',
+            legend = 'right',
+            outlier.shape = NA) +
+    stat_compare_means(aes(group = Mut_status),  method = 'wilcox', label = 'p.signif', hide.ns = T) +
+    # coord_cartesian(ylim = c(0,ymax)) +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.18))) +
+    rremove('xlab')
+
+pb_mutN_subtype = box_ddr_bySubtype(df.ddr.long %>% filter(Subtype %in% select_subtype) %>% mutate(Subtype = factor(Subtype, levels = select_subtype)),
+                                    yshow = 'Mutation_per_Mb')
+
+eoffice::topptx(last_plot(), filename = plot_file, w = 6, h = 6 ,append = T, title = 'DDR pathway' )
+
+
+```
+
+
+```{r barplot mut_freq Subtype-pathway}
+ddr_pct = df.ddr %>% filter(Subtype %in% select_subtype) %>% select(one_of(order_ddr), Subtype, Sample) %>% 
+  gather(DDR, mutated, -Subtype, -Sample) %>% 
+  group_by(Subtype, DDR, mutated ) %>%  
+  summarise(n = n_distinct(Sample)) %>% 
+  spread(mutated, n, fill = 0) %>% 
+  mutate(mut_freq = Mutated/(Mutated +Unmutated ) * 100)
+
+mybar <- function(ddr) {
+  ggbarplot( ddr_pct %>% filter(DDR == ddr), x = 'Subtype', y = 'mut_freq', fill = 'Subtype', palette = col_select_subtype, 
+             x.text.angle = 90,
+           #facet.by = 'DDR',   scale = 'free',  
+           ylab = paste(ddr, " Mut_Freq %"),
+          sort.val = "desc", sort.by.groups = F) + rremove('legend') + rremove('xlab')
+
+}
+
+
+# plot splitted by DDR
+pb.ddr <-  map(order_ddr, mybar)
+eoffice::topptx(plot_grid(plotlist = pb.ddr, ncol = 3, byrow = F, align = c('v','h')) , filename = plot_file, w = 6, h = 6 ,append = T, title = 'DDR vs subtype' )
+
+```
+
+
+
+```{r DDR  realted to signatures}
+
+#  DDR & signatures
+wilcox_plot <- function(mydf, xshow, yshow){
+  # xshow = 'MMR'
+  # yshow = 'Sig S3'
+  mydf = mydf %>% mutate(yshow_scaled = .data[[yshow]]/3000) %>% filter(!is.na(yshow_scaled)) # Mut_per_mB
+  
+  ymax = mydf %>% pull(yshow_scaled)  %>%  quantile(., 0.98, na.rm = T)
+  ggboxplot(mydf , x = xshow, y = "yshow_scaled", 
+            fill = xshow, palette = col_mut_stat, order = c('Mutated', 'Unmutated'),
+            legend = 'right',
+            outlier.shape = NA) +
+   # stat_compare_means(method = 'wilcox', label = 'p.signif', label.y = ymax)  +
+      stat_compare_means(method = 'wilcox', label = 'p', label.y = ymax, label.x.npc = 'middle')  +
+    #stat_compare_means(aes(group = Mut_status),  method = 'wilcox', label = 'p.signif', label.y = ymax) +
+    coord_cartesian(ylim = c(0,ymax)) + rremove('xlab') + 
+    theme_bw() + theme(panel.grid = element_blank(), legend.title = element_blank()) +
+    ylab('Mutations per Megabase') + 
+    rremove('legend') 
+}
+
+
+#  DDR
+sig.ddr <- sig.annot %>% filter(Annotation == 'DDR')  
+sig.ddr
+
+# MMR 
+bp.mmr.1 <- wilcox_plot(df.ddr,xshow = 'MMR',  yshow = 'Sig S3') 
+bp.mmr.2 <- wilcox_plot(df.ddr ,xshow = 'MMR',  yshow = 'Sig D2') 
+bp.mmr.3 <- wilcox_plot(df.ddr %>% filter(!is.na(MMR)), xshow = 'MMR',  yshow = 'Sig ID1') 
+bp.mmr.4 <- wilcox_plot(df.ddr %>% filter(!is.na(MMR)), xshow = 'MMR',  yshow = 'Sig ID2') 
+
+
+eoffice::topptx(plot_grid(bp.mmr.1, bp.mmr.2, bp.mmr.3, bp.mmr.4, nrow = 1), filename = plot_file, w = 10, h = 2 ,append = T, title = 'Signature vs MMR deficiency ' )
+
+
+## other
+bp.1 <- wilcox_plot(df.ddr,xshow = 'BER',  yshow = 'Sig S6') 
+bp.2 <- wilcox_plot(df.ddr ,xshow = 'NER',  yshow = 'Sig S8') 
+bp.3 <- wilcox_plot(df.ddr ,xshow = 'HR',  yshow = 'Sig S11') 
+eoffice::topptx(plot_grid(bp.1, bp.2, bp.3,  nrow = 1), filename = plot_file, w = 7.5, h = 2 ,append = T, title = 'Signature vs MMR deficiency ' )
+
+```
+
+
+## sigle gene mutations - Signature exposure
+
+```{r}
+samples_without_DDR = setdiff(phe$Sample, unique(df_ddr_genes$Sample))
+
+box_ddr_byGene <- function(gene,  signature, exp_data){
+  # gene = 'POLE'
+  # signature = 'Sig S2'
+
+  samples_mut = df_ddr_genes |> filter(Gene == gene ) |> pull(Sample) |> unique() # MLH1 4;  POLE13
+
+  mydf = exp_data |> 
+    select(Sample, contains(signature), Subtype) |> 
+    mutate(Mut_status = if_else(
+      Sample %in% samples_mut, "Mutated",
+      if_else(Sample %in% samples_without_DDR, "Unmutated", NA)
+    )) |> 
+    filter(!is.na(Mut_status)) |> 
+    group_by(Subtype) |> 
+    filter(sum(Mut_status == "Mutated") >= 2) |> 
+    ungroup()
+ 
+   table(mydf$Subtype, mydf$Mut_status)
+  
+  mydf2 <- mydf |>
+  group_by(Subtype) |>
+  filter(n_distinct(Mut_status) == 2) |>
+  ungroup()
+  
+  #ymax = mydf %>% pull(yshow)  %>%  quantile(., 0.99, na.rm = T)
+  ggboxplot(mydf2 , x = 'Subtype', y = signature, 
+            fill = 'Mut_status', palette = col_mut_stat, title = paste(gene, '-', signature),
+            # facet.by = 'Subtype', ncol = 2, by.row = F , scale = 'free_y', 
+            legend = 'right',
+            outlier.shape = NA) +
+    geom_jitter(   aes(fill= Mut_status), position = position_jitterdodge(  jitter.width = 0.15,  dodge.width = 0.75),
+           alpha = 0.7 ) +
+    stat_compare_means(aes(group = Mut_status),  method = 'wilcox', label = 'p.signif', hide.ns = T) +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.18))) +
+    #coord_cartesian(ylim = c(0,ymax)) + 
+    rremove('xlab') + rremove('legend')
+
+}
+
+N_DDR_sample = df_ddr_genes |> group_by(Gene, DDR) |> summarise(N_samples = n_distinct(Sample)) |> arrange(-N_samples) # choose the presented DDR signatures 
+#N>=10 samples  3genes
+
+
+# absoult exposure
+p1 = box_ddr_byGene(gene = 'ATRX', signature = 'Sig S11', exp_data = df_sum) # dHR
+p2 = box_ddr_byGene(gene = 'POLE', signature = 'Sig S8', exp_data = df_sum) # dNER
+p3 = box_ddr_byGene(gene = 'MSH4', signature = 'Sig S3', exp_data = df_sum) # dMMR
+
+eoffice::topptx(plot_grid(p1, p2, p3,  nrow = 1), filename = plot_file, w = 7.5, h = 2 ,append = T, title = 'Sigle gene (abs) ' )
+eoffice::topptx(plot_grid(p1, p2, p3,  nrow = 1), filename = 'Results/3.DDR/DDR_revision.pptx', w = 7.5, h = 2 ,append = T, title = 'Sigle gene (abs) ' )
+
+# relateive exposure
+df.exp.pct = read_tsv('0.data/Signature_exposure.pct.tsv')  |> left_join(df_sum |> select(Sample, Subtype))
+ep1 = box_ddr_byGene(gene = 'ATRX', signature = 'Sig S11', exp_data = df.exp.pct) # dHR
+ep2 = box_ddr_byGene(gene = 'POLE', signature = 'Sig S8', exp_data = df.exp.pct) # dNER
+ep3 = box_ddr_byGene(gene = 'MSH4', signature = 'Sig S2', exp_data = df.exp.pct) # dMMR
+
+eoffice::topptx(plot_grid(ep1, ep2, ep3,  nrow = 1), filename = plot_file, w = 7.5, h = 2 ,append = T, title = 'Sigle gene (pct) ' )
+
+
+```
+

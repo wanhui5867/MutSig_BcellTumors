@@ -1,0 +1,760 @@
+---
+title: "Figure 2"
+author: "hui.wan"
+date: "2026-08-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=TRUE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+mydir = 'Results/2.Signature_exposure/'
+dir.create(mydir)
+plot_file = paste0(mydir, 'sig_exposure.pptx')
+
+```
+
+
+# Introduction
+To plot figure 2: 
+A：Signature Pattern： S1 Signal_SBS101  SBSblood
+B：SBS exposure
+C：POLH signature patterns
+D: DBS exposure
+E:Signature composition for each mut type (donut)
+F: ID exposure
+
+## Signature Exposure 
+Main figure: untreated one
+Suppl. figure: untreated vs treated; 
+Suppl. figure: facet by each tumor subtype 
+Suppl. figure: IGHV mut - signature exposure 
+
+
+```{r read data}
+df_sum = read_tsv( '0.data/Sample_information.xls') 
+phe = df_sum %>% select(Sample:Treatment_status_at_sampling)
+sig.annot =  read_tsv("0.data/Signature.Stability_Attribution.Annot.xls") 
+sig_labels <- setNames(paste0(sig.annot$Signature, " (", sig.annot$Label, ")"),  sig.annot$Signature) ## facet label 
+
+sig_pct = read_tsv('0.data/Signature_exposure.pct.tsv') %>% 
+  gather(Signature, N_mut_pct, -Sample) %>% 
+  left_join(phe) 
+
+sig_meg = df_sum %>% select(Sample, `Sig S1`:`Sig ID3`) %>% 
+  gather(Signature, N_mut, -Sample) %>% 
+  mutate(N_mut_perMb = N_mut/3000) %>% 
+  filter(!is.na(N_mut)) %>% 
+  # mutate(N_mut_perMb = if_else(N_mut_perMb > 1, 1, N_mut_perMb)) %>% 
+  left_join(phe)
+
+sig2mut_Type = data.frame(Signature = c(str_c('S', 1:13), str_c('D', 1:4), str_c('ID',1:3)),
+                          Mut_type = c(rep('SBS', 13), rep('DBS', 4), rep('ID', 3)))
+
+```
+
+
+```{r functions}
+# filtering function - turns outliers into NAs to be removed
+filter_lims <- function(x){
+  l <- boxplot.stats(x)$stats[1]
+  u <- boxplot.stats(x)$stats[5]
+
+  for (i in 1:length(x)){
+    x[i] <- ifelse(x[i]>l & x[i]<u, x[i], NA)
+  }
+  return(x)
+}
+
+# uniform font size (pt) for every plot in this script; geom_text/label 'size' is in mm,
+# so divide by .pt (ggplot2's pt-to-mm constant) to match theme text visually
+base_font_size <- 7
+base_font_mm <- base_font_size / .pt
+
+```
+
+
+### 1. all sample 
+Not seperate treated and treated-naive
+```{r define data: all samples}
+gdf_sig = sig_pct %>% filter(Subtype %in% select_subtype)
+
+```
+
+
+
+### Boxplot facet_by_subtype (Figure 2B,2D,2F)
+
+```{r wide boxplot by signature}
+#plot -wide
+gdf_sig_lab <- gdf_sig %>%
+  mutate(Signature = str_remove(Signature, 'Sig '),
+         Subtype = factor(Subtype, levels = order_subtype),
+         Signature = factor(Signature, levels = sig2mut_Type$Signature))
+
+gd_sig_bySig <- gdf_sig_lab %>%
+  group_by(Signature)  %>% 
+  mutate(N_mut_pct = filter_lims(N_mut_pct)) %>% 
+  ggplot( aes(x=Subtype, y=N_mut_pct)) + 
+  geom_jitter(aes(color = Subtype), width = 0.15, size = 0.05, alpha = 0.4, na.rm = T) +
+  geom_boxplot(aes( fill = Subtype),color = 'black', linewidth = 0.2, alpha = 0.2, notch=FALSE, outlier.shape = NA , na.rm = T) +
+  facet_wrap(~ Signature, scale = 'free_y', ncol = 5, labeller = as_labeller(sig_labels)) +
+  theme_bw(base_size = base_font_size) + theme(panel.grid = element_blank()) + 
+  theme(text = element_text(color = "black"),
+        axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        strip.text = element_text(margin = margin(t = 1, b = 1, l = 1, r = 1))) + 
+  # scale_fill_manual(values = col_select_subtype) + 
+  scale_color_manual(values = col_select_subtype) + 
+  rremove('legend')
+
+ggsave(gd_sig_bySig, filename = paste0(mydir, 'boxplot.SignatureExposure.bySingature.png'), w = 7, h =4,units = "in", dpi = 300)
+ggsave(gd_sig_bySig, filename = paste0(mydir, 'boxplot.SignatureExposure.bySingature.pdf'), w = 7, h =4,units = "in", dpi = 300)
+
+eoffice::topptx(gd_sig_bySig, filename = plot_file, w = 16, h = 7 ,append = T, title = 'Signature' )
+```
+
+#### Statistics: 1) one-vs-rest, 3) within-disease pairwise
+```{r signature stats - continuous exposure}
+# 1) one-vs-rest: is this subtype's exposure different from all other subtypes combined?
+# (Wilcoxon rank-sum per Signature x Subtype, effect size, BH-adjusted across the whole family)
+one_vs_rest <- gdf_sig_lab %>%
+  group_by(Signature) %>%
+  group_modify(~ {
+    dat <- .x
+    map_dfr(unique(dat$Subtype), function(s) {
+      d <- dat %>% mutate(group = if_else(Subtype == s, as.character(s), "Rest"))
+      wt  <- wilcox.test(N_mut_pct ~ group, data = d)
+      eff <- rstatix::wilcox_effsize(d, N_mut_pct ~ group)
+      tibble(Subtype = s, p = wt$p.value, effsize = eff$effsize, magnitude = eff$magnitude)
+    })
+  }) %>%
+  ungroup() %>%
+  mutate(p.adj = p.adjust(p, method = "BH")) %>%
+  rstatix::add_significance("p.adj")
+write_tsv(one_vs_rest, paste0(mydir, 'pvalue.signature.oneVsRest.wilcox.tsv'))
+
+# large-n subtypes (e.g. FL n=288) yield many "significant" but trivial effects;
+# require a minimum rank-biserial effect size on top of p.adj < 0.05 before annotating.
+# rstatix magnitude bins: negligible <0.10, small 0.10-0.30, moderate 0.30-0.50, large >=0.50
+min_effsize <- 0.30
+
+one_vs_rest %>% count(p.adj.signif != "ns", magnitude, name = "n") %>%
+  rename(significant = 1) %>% arrange(significant, magnitude) %>%
+  {message("one-vs-rest: significance x effect-size magnitude\n", paste(capture.output(print(.)), collapse = "\n"))}
+
+# y-position (per Signature panel, based on the same outlier-trimmed data used for plotting)
+y_pos_rest <- gdf_sig_lab %>%
+  group_by(Signature) %>%
+  mutate(N_mut_pct = filter_lims(N_mut_pct)) %>%
+  summarise(y_star = max(N_mut_pct, na.rm = TRUE) * 1.05, .groups = "drop")
+
+one_vs_rest_plot <- one_vs_rest %>%
+  filter(p.adj.signif != "ns", effsize >= min_effsize) %>%
+  left_join(y_pos_rest, by = "Signature") %>%
+  mutate(Signature = factor(Signature, levels = sig2mut_Type$Signature),
+         Subtype = factor(Subtype, levels = order_subtype))
+
+# 3) specific within-disease pairwise comparisons
+comparisons <- list(   c("U-CLL",     "M-CLL"),   c("cMCL",      "nnMCL"),   c("GCB-DLBCL", "ABC-DLBCL") )
+
+
+withinSubtype_eff <- gdf_sig_lab %>% 
+  # filter(Signature == 'S1') %>% 
+  # filter(!grepl('ID', Signature)) %>% 
+  group_by(Signature) %>%
+  rstatix::wilcox_effsize(N_mut_pct ~ Subtype,
+                           comparisons = comparisons) %>%
+  select(Signature, group1, group2, effsize, magnitude)
+
+
+
+stat.test.withinSubtype_full <- gdf_sig_lab %>%
+  group_by(Signature) %>%
+  wilcox_test(N_mut_pct ~ Subtype,
+              comparisons = comparisons) %>%
+  adjust_pvalue(method = "BH") %>%
+  add_significance("p.adj") %>%
+  left_join(withinSubtype_eff, by = c("Signature", "group1", "group2"))
+write_tsv(stat.test.withinSubtype_full, paste0(mydir, 'pvalue.signature.withinSubtype.wilcox.tsv'))
+
+# same significance + effect-size cutoff as the one-vs-rest test, for consistency
+# NB: rstatix::add_xy_position() computes y.position from the *raw* N_mut_pct (incl. outliers),
+# while the plot shows outlier-trimmed data (filter_lims) -> brackets ended up ~2-13x above
+# the visible boxes. Instead, position brackets manually from the same trimmed max used for
+# the plot / one-vs-rest stars, stacking multiple brackets within a Signature panel.
+subtype_pos <- tibble(Subtype = order_subtype, pos = seq_along(order_subtype))
+
+stat.test.withinSubtype <- stat.test.withinSubtype_full %>%
+  filter(p.adj.signif != "ns", effsize >= min_effsize) %>%
+  mutate(Signature = factor(Signature, levels = sig2mut_Type$Signature)) %>%
+  left_join(subtype_pos, by = c("group1" = "Subtype")) %>% rename(xmin = pos) %>%
+  left_join(subtype_pos, by = c("group2" = "Subtype")) %>% rename(xmax = pos) %>%
+  left_join(y_pos_rest %>% rename(dmax = y_star), by = "Signature") %>%   # y_pos_rest$y_star = dmax*1.05
+  group_by(Signature) %>%
+  arrange(Signature, xmin) %>%
+  mutate(y.position = dmax * 1.1) %>%
+  ungroup()
+
+# overlay both sets of p-values on the wide boxplot
+gd_sig_bySig.p <- gd_sig_bySig +
+  geom_text(data = one_vs_rest_plot, aes(x = Subtype, y = y_star, label = p.adj.signif),
+            inherit.aes = FALSE, size = base_font_mm, color = "black") +
+  stat_pvalue_manual(stat.test.withinSubtype, label = "p.adj.signif",
+                      tip.length = 0.01, bracket.size = 0.2, hide.ns = TRUE, size = base_font_mm,
+                      inherit.aes = FALSE) +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.12)))
+
+# same underlying jitter layer as gd_sig_bySig.wide -- rasterize instead of vector-embedding
+ggsave(gd_sig_bySig.p, filename = paste0(mydir, 'boxplot.SignatureExposure.bySingature.addP.png'), w = 7, h =4,units = "in", dpi = 300)
+ggsave(gd_sig_bySig.p, filename = paste0(mydir, 'boxplot.SignatureExposure.bySingature.addP.pdf'), w = 7, h =4,units = "in", dpi = 300)
+
+eoffice::topptx(gd_sig_bySig.p, filename = plot_file, w = 7, h = 4 ,append = T, title = 'Signature with stats' )
+
+```
+
+#### Statistics: 2) enrichment (presence/absence)
+```{r signature enrichment fisher}
+# presence defined as N_mut_pct >= 1% (same threshold used for the dotplot above);
+# Fisher's exact test, subtype vs rest, per Signature
+mutpct_thresh <- 1
+or_cap <- 20
+min_log2OR <- 1   # require >=2-fold change in odds, on top of BH-adjusted significance
+
+enrich_test <- gdf_sig_lab %>%
+  mutate(present = N_mut_pct >= mutpct_thresh) %>%
+  group_by(Signature) %>%
+  group_modify(~ {
+    dat <- .x
+    map_dfr(unique(dat$Subtype), function(s) {
+      tab <- table(subtype = dat$Subtype == s, present = dat$present)
+      tab <- tab[c("FALSE","TRUE"), c("FALSE","TRUE"), drop = FALSE]
+      ft  <- fisher.test(tab)
+      a <- as.numeric(tab["FALSE","FALSE"]); b <- as.numeric(tab["FALSE","TRUE"])
+      c_ <- as.numeric(tab["TRUE","FALSE"]); d <- as.numeric(tab["TRUE","TRUE"])
+      tibble(Subtype = s, OR = unname(ft$estimate),
+             CI_low = ft$conf.int[1], CI_high = ft$conf.int[2], p = ft$p.value)
+    })
+  }) %>%
+  ungroup() %>%
+  mutate(p.adj = p.adjust(p, method = "BH")) %>%
+  rstatix::add_significance("p.adj") %>% 
+  mutate(OR_capped = pmin(OR, or_cap),
+         log2OR = log2(OR_capped),
+         enriched = p.adj < 0.05 & abs(log2OR) >= min_log2OR,
+         Signature = factor(Signature, levels = rev(sig2mut_Type$Signature)),
+         Subtype = factor(Subtype, levels = order_subtype))
+
+write_tsv(enrich_test, paste0(mydir, 'enrichment.signature.fisher.tsv'))
+
+
+```
+
+
+
+
+only plot enrichment
+
+```{r enrichment plot only, eval=FALSE}
+# dotplot, color = enrichment direction/magnitude (log2 OR, capped),
+# size = -log10(p.adj), black outline = "enriched" (p.adj < 0.05 AND |log2OR| >= min_log2OR)
+gd_sig_enrich <- ggplot(enrich_test, aes(x = Subtype, y = Signature)) +
+  geom_point(aes(size = -log10(p.adj), color = log2OR)) +
+  geom_point(data = enrich_plot_df %>% filter(enriched),
+             shape = 1, color = "black", stroke = 0.8, size = 4) +
+  scale_color_gradient2(low = "blue", mid = "grey90", high = "red", midpoint = 0, name = "log2(OR)\n(capped)") +
+  scale_size_continuous(name = "-log10(p.adj)") +
+  theme_bw(base_size = base_font_size) +
+  labs(caption = paste0("Fisher's exact test, presence = N_mut_pct >= ", enrich_thresh,
+                         "%; OR capped at ", or_cap,
+                         "; black circle = \"enriched\" (p.adj < 0.05 & |log2(OR)| >= ", min_log2OR, ")"))
+
+eoffice::topptx(gd_sig_enrich, filename = plot_file, w = 8, h = 6 ,append = T, title = 'Signature enrichment' )
+
+```
+
+
+#### Dotplot - facet_by_signature
+filter signature <1% in the sample out
+
+```{r Dotplot facet_by_subtype + enrichment, eval = F}
+# filter signature <1% in the sample out
+stat_sig = gdf_sig %>%  
+  # min_pct & median_pct
+  filter(N_mut_pct >= mutpct_thresh) %>% 
+  group_by(Signature, Subtype) %>% 
+  summarise(N_sample = n_distinct(Sample), 
+            Median_pct = median(N_mut_pct)) %>% 
+  ungroup() %>% 
+  # pct of samples 
+  left_join(phe %>% filter(Subtype %in% select_subtype) %>% 
+              group_by(Subtype) %>% 
+              summarise(N_sample_total = n_distinct(Sample))) %>% 
+  mutate(pct_sample = N_sample/N_sample_total *100) %>% 
+    # factor for order
+   mutate(Signature = str_remove(Signature, 'Sig '),
+     Signature = factor(Signature, levels = rev(sig2mut_Type$Signature)),
+         Subtype = factor(Subtype, levels = order_subtype))  %>% 
+  # enrichment 
+  left_join(enrich_test %>% select(Signature, Subtype, log2OR, p, p.adj, enriched)) 
+write_tsv(stat_sig, paste0(mydir, 'SourceData.dotplot_erichment.xls'))
+
+# SBS
+ggplot(stat_sig %>% filter(grepl('^S', Signature)) ,
+       aes(x = Subtype, y = Signature)) +
+  geom_point(aes(size = pct_sample, color = Median_pct)) +
+  geom_point(data = stat_sig %>% filter(grepl('^S', Signature)) %>% filter(enriched),
+             shape = 1, color = "black", stroke = 0.8, size = 5) +
+  # scale_color_gradient2(low = "blue", mid = "grey90", high = "red", name = "Exposure %") +
+  scale_color_distiller(palette = "RdYlBu", direction = -1, name = "Exposure") + 
+  # scale_color_viridis_c(option = "magma",  name = "Exposure") +
+  scale_size_continuous( limits = c(25,100), name = "Proportion") +
+  theme_bw(base_size = base_font_size) +
+  labs(caption = paste0("Presence = Exposure % >= ", enrich_thresh,
+                         "; Enriment: Fisher's exact test",
+                         "; black circle = \"enriched\" (p.adj < 0.05 & |log2(OR)| >= ", min_log2OR, ")"))
+
+eoffice::topptx(last_plot(),filename = plot_file, w = 9, h = 4 ,append = T , title = 'SBS exposure')
+
+
+# DBS
+ggplot(stat_sig %>% filter(!grepl('^S', Signature)) ,
+       aes(x = Subtype, y = Signature)) +
+  geom_point(aes(size = pct_sample, color = Median_pct)) +
+  geom_point(data = stat_sig %>% filter(!grepl('^S', Signature)) %>% filter(enriched),
+             shape = 1, color = "black", stroke = 0.8, size = 5) +
+  # scale_color_gradient2(low = "blue", mid = "grey90", high = "red", name = "Exposure %") +
+  scale_color_distiller(palette = "RdYlBu", direction = -1, name = "Exposure %") + 
+  # scale_color_viridis_c(option = "magma",  name = "Exposure") +
+  scale_size_continuous( limits = c(25,100), name = "Proportion") +
+  theme_bw(base_size = base_font_size) +
+  labs(caption = paste0("Presence = Exposure % >= ", enrich_thresh,
+                         "; Enriment: Fisher's exact test",
+                         "; black circle = \"enriched\" (p.adj < 0.05 & |log2(OR)| >= ", min_log2OR, ")"))
+
+eoffice::topptx(last_plot(),filename = plot_file, w = 9, h = 3 ,append = T , title = 'DBS_Indel exposure')
+
+
+```
+
+
+#### Boxplot - facet_by_subtype(Fig S2A)
+```{r Boxplot - facet_by_subtype}
+gdf_sig.abs = sig_meg %>% filter(Subtype %in% select_subtype)
+
+
+gd_sig_bySubtype <- gdf_sig.abs %>%
+  mutate(Signature = str_remove(Signature, 'Sig ') ) %>% 
+  left_join(sig2mut_Type) %>% 
+  group_by(Signature)  %>% 
+  # mutate(N_mut_pct = filter_lims(N_mut_pct)) %>% # if plot N_mut_pct from gdf_sig
+  mutate(N_mut_perMb = filter_lims(N_mut_perMb)) %>% 
+  mutate(Subtype = factor(Subtype, levels = order_subtype),
+         Signature = factor(Signature, levels = rev(sig2mut_Type$Signature)),
+         Mut_type = factor(Mut_type , levels = c('SBS', 'DBS', "ID"))) %>% 
+  # ggplot( aes(x=Signature, y=N_mut_pct)) +  # if plot N_mut_pct from gdf_sig
+  ggplot( aes(x=Signature, y=N_mut_perMb)) + 
+  geom_jitter(aes(color = Signature), width = 0.15, size = 0.05, alpha = 0.4, na.rm = T) +
+  geom_boxplot(notch=FALSE, outlier.shape = NA , alpha =0, linewidth = 0.2, na.rm = T) +
+  ggh4x::facet_grid2(Mut_type ~ Subtype, scales = 'free', space = 'free_y', independent = 'x') +
+    # stat_pvalue_manual(stat.test, x='Subtype', hide.ns = T, label = 'p.adj.signif', bracket.size = 0) +
+  theme_bw(base_size = base_font_size) + theme(panel.grid = element_blank()) + 
+  theme(axis.text.x = element_text(angle = 30, hjust = 1, vjust = 1)) + 
+  theme(strip.text = element_text(margin = margin(t = 1, b = 1, l = 1, r = 1))) + 
+  coord_flip() +
+  ylab('Median mutations per Mb') +
+  scale_x_discrete(labels = sig_labels) +
+  scale_fill_manual(values =  c(pal_s13, pal_d4, pal_id3)) +
+  scale_color_manual(values =  c(pal_s13, pal_d4, pal_id3)) +
+   rremove('legend')
+
+ggsave(gd_sig_bySubtype, filename = paste0(mydir, 'boxplot.SignatureExposure.bySubtype.png'), w = 7, h =3,units = "in", dpi = 300)
+ggsave(gd_sig_bySubtype, filename = paste0(mydir, 'boxplot.SignatureExposure.bySubtype.pdf'), w = 7, h =3,units = "in", dpi = 300)
+
+```
+
+
+## seperate treated and untreated within each group (Figure )
+```{r summary treatment}
+table(df_sum$Treatment_status_at_sampling) # treated 105 Untreated1147 Untreated=91%
+
+n_sample_treat_wide = phe %>%
+  filter(Subtype %in% select_subtype) %>% 
+  group_by(Subtype, Treatment_status_at_sampling) %>% 
+  summarise(N_sample = n_distinct(Sample)) %>% 
+  filter(!is.na(Treatment_status_at_sampling)) %>% 
+  mutate( Subtype = factor(Subtype, levels = order_subtype)) %>% 
+  spread(Subtype, N_sample, fill = 0)
+write_tsv(n_sample_treat_wide, paste0(mydir, 'stat.treatment_subtype.summary.tsv'))
+
+```
+only MM and cMCL have comparable number between treated and untreated
+
+
+```{r signature-treatment: boxplot_bySignature}
+#plot -wide
+gdf_sig_lab <- gdf_sig %>%   
+  filter(Subtype %in% select_subtype) %>% 
+  mutate(Signature = str_remove(Signature, 'Sig '),
+         Subtype = factor(Subtype, levels = order_subtype),
+         Signature = factor(Signature, levels = sig2mut_Type$Signature),
+         Treatment_status_at_sampling = factor(Treatment_status_at_sampling, levels = c('Untreated', 'Treated')))
+
+new_treat_colors <- c( Untreated = "#0072B2", Treated = "#D55E00")   
+
+# filter out subtype without stat power
+min_n_group <- 3
+n_by_subtype_treat <- gdf_sig_lab %>% 
+  distinct(Sample, Subtype, Treatment_status_at_sampling) %>%
+  filter(!is.na(Treatment_status_at_sampling)) %>%
+  count(Subtype, Treatment_status_at_sampling) %>%
+  tidyr::spread(Treatment_status_at_sampling, n, fill = 0)
+
+eligible_subtypes <- n_by_subtype_treat %>%
+  filter(Treated >= min_n_group, Untreated >= min_n_group) %>% pull(Subtype)
+
+stat.test.treatment_full <- gdf_sig_lab %>%
+  filter(Subtype %in% eligible_subtypes, !is.na(Treatment_status_at_sampling)) %>%
+  group_by(Signature, Subtype) %>%
+  group_modify(~ {
+    dat <- .x
+    wt  <- wilcox.test(N_mut_pct ~ Treatment_status_at_sampling, data = dat)
+    eff <- rstatix::wilcox_effsize(dat, N_mut_pct ~ Treatment_status_at_sampling)
+    tibble(p = wt$p.value, effsize = eff$effsize)
+  }) %>%
+  ungroup() %>%
+  mutate(p.adj = p.adjust(p, method = "BH")) %>%
+  rstatix::add_significance("p.adj")
+write_tsv(stat.test.treatment_full, paste0(mydir, 'pvalue.signature.TreatedVsUntreated.wilcox.tsv'))
+
+dodge_half <- 0.125   # matches the box-center offset from position_dodge2(width = 0.8)
+y_pos_treat <- gdf_sig_lab %>%
+  group_by(Signature) %>%
+  mutate(N_mut_pct = filter_lims(N_mut_pct)) %>%
+  summarise(dmax = max(N_mut_pct, na.rm = TRUE), .groups = "drop")
+
+stat.test.treatment <- stat.test.treatment_full %>%
+  filter(p.adj.signif != "ns") %>% 
+  # filter(effsize >= min_effsize) %>%
+  mutate(Signature = factor(Signature, levels = sig2mut_Type$Signature)) %>%
+  left_join(subtype_pos, by = "Subtype") %>%
+  mutate(xmin = pos - dodge_half, xmax = pos + dodge_half) %>%
+  left_join(y_pos_treat, by = "Signature") %>%
+  mutate(y.position = dmax * 1.1)
+
+
+gd_sig_bySig.wide <- gdf_sig_lab %>%
+  filter(!is.na(Treatment_status_at_sampling)) %>%
+  group_by(Signature)  %>% 
+  mutate(N_mut_pct = filter_lims(N_mut_pct)) %>% 
+  ggplot( aes(x=Subtype, y=N_mut_pct, color = Treatment_status_at_sampling, fill = Treatment_status_at_sampling)) + 
+  geom_jitter(position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.8),
+              size = 0.05, alpha = 0.4, na.rm = T) +
+  geom_boxplot(aes(group = interaction(Subtype, Treatment_status_at_sampling)),
+               color='black', linewidth = 0.2, alpha = 0.2, notch=FALSE, outlier.shape = NA, na.rm = T,
+               position = position_dodge2(width = 0.8, preserve = "single")) +
+  geom_text(data = stat.test.treatment, aes(x = (xmin + xmax)/2, y = y.position, label = p.adj.signif),
+            inherit.aes = FALSE, size = base_font_mm, color = "black") +
+  facet_wrap(~ Signature, scale = 'free_y', ncol = 5, labeller = as_labeller(sig_labels)) +
+  theme_bw(base_size = base_font_size) + theme(panel.grid = element_blank()) + 
+  theme(text = element_text(color = "black"), 
+        axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        strip.text = element_text(margin = margin(t = 1, b = 1, l = 1, r = 1)),
+        legend.position = "top") + 
+  scale_color_manual(values = new_treat_colors, name = "Treatment status") +
+  scale_fill_manual(values = new_treat_colors, name = "Treatment status") +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.12))) 
+
+eoffice::topptx(gd_sig_bySig.wide, filename = plot_file, w = 7, h = 4 ,append = T, title = 'Signature_treatment' )
+
+ggsave(gd_sig_bySig.wide, filename = paste0(mydir, 'boxplot.SignatureExposure.bySingature.byTreatment.png'), w = 7, h =4,units = "in", dpi = 300)
+ggsave(gd_sig_bySig.wide, filename = paste0(mydir, 'boxplot.SignatureExposure.bySingature.byTreatment.pdf'), w = 7, h =4,units = "in", dpi = 300)
+
+```
+
+
+```{r Boxplot - facet_by_subtype_treatment, eval = F}
+gdf_sig.abs = sig_meg %>% filter(Subtype %in% select_subtype)
+gdf_sig_lab.abs <- gdf_sig.abs %>%   
+  filter(Subtype %in% select_subtype) %>% 
+  mutate(Signature = str_remove(Signature, 'Sig '),
+         Subtype = factor(Subtype, levels = order_subtype),
+         Signature = factor(Signature, levels = sig2mut_Type$Signature),
+         Treatment_status_at_sampling = factor(Treatment_status_at_sampling, levels = c('Untreated', 'Treated')))
+
+
+new_treat_colors <- c( Untreated = "#0072B2", Treated = "#D55E00")   
+
+# filter out subtype without stat power
+min_n_group <- 3
+n_by_subtype_treat <- gdf_sig_lab.abs %>% 
+  distinct(Sample, Subtype, Treatment_status_at_sampling) %>%
+  filter(!is.na(Treatment_status_at_sampling)) %>%
+  count(Subtype, Treatment_status_at_sampling) %>%
+  tidyr::spread(Treatment_status_at_sampling, n, fill = 0)
+
+eligible_subtypes <- n_by_subtype_treat %>%
+  filter(Treated >= min_n_group, Untreated >= min_n_group) %>% pull(Subtype)
+
+stat.test.treatment_full.abs <- gdf_sig_lab.abs %>%
+  filter(Subtype %in% eligible_subtypes, !is.na(Treatment_status_at_sampling)) %>%
+  group_by(Signature, Subtype) %>%
+  group_modify(~ {
+    dat <- .x
+    wt  <- wilcox.test(N_mut_perMb ~ Treatment_status_at_sampling, data = dat)
+    eff <- rstatix::wilcox_effsize(dat, N_mut_perMb ~ Treatment_status_at_sampling)
+    tibble(p = wt$p.value, effsize = eff$effsize)
+  }) %>%
+  ungroup() %>%
+  mutate(p.adj = p.adjust(p, method = "BH")) %>%
+  rstatix::add_significance("p.adj")
+write_tsv(stat.test.treatment_full.abs, paste0(mydir, 'pvalue.signature.TreatedVsUntreated.wilcox_abs.tsv'))
+
+dodge_half <- 0.125   # matches the box-center offset from position_dodge2(width = 0.8)
+y_pos_treat <- gdf_sig_lab.abs %>%
+  group_by(Subtype) %>%
+  mutate(N_mut_perMb = filter_lims(N_mut_perMb)) %>%
+  summarise(dmax = max(N_mut_perMb, na.rm = TRUE), .groups = "drop")
+
+
+Signatre_pos <- sig.annot %>% select(Mut_type, Signature) %>% mutate( pos = as.numeric(str_extract(Signature, '\\d+')))
+
+stat.test.treatment.abs <- stat.test.treatment_full.abs %>%
+  filter(p.adj.signif != "ns") %>% 
+  # filter(effsize >= min_effsize) %>%
+  mutate(Signature = factor(Signature, levels = sig2mut_Type$Signature)) %>%
+  left_join(Signatre_pos, by = "Signature") %>%
+  mutate(xmin = pos - dodge_half, xmax = pos + dodge_half) %>%
+  left_join(y_pos_treat, by = "Subtype") %>%
+  mutate(y.position = dmax * 1.1)
+
+
+
+gd_sig_bySubtype.abs <- gdf_sig_lab.abs %>%
+  filter(!is.na(Treatment_status_at_sampling)) %>%
+  group_by(Signature)  %>% 
+    left_join(sig2mut_Type) %>% 
+  mutate(N_mut_perMb = filter_lims(N_mut_perMb)) %>% 
+  mutate(Subtype = factor(Subtype, levels = order_subtype),
+         Signature = factor(Signature, levels = rev(sig2mut_Type$Signature)),
+         Mut_type = factor(Mut_type , levels = c('SBS', 'DBS', "ID"))) %>% 
+  ggplot( aes(x=Signature, y=N_mut_perMb, color = Treatment_status_at_sampling, fill = Treatment_status_at_sampling)) + 
+  geom_jitter(position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.8),
+              size = 0.05, alpha = 0.4, na.rm = T) +
+  geom_boxplot(aes(group = interaction(Signature, Treatment_status_at_sampling)),
+               color='black', linewidth = 0.2, alpha = 0.2, notch=FALSE, outlier.shape = NA, na.rm = T,
+               position = position_dodge2(width = 0.8, preserve = "single")) +
+  # geom_text(data = stat.test.treatment.abs, aes(x = (xmin + xmax)/2, y = y.position, label = p.adj.signif),
+  #           inherit.aes = FALSE, size = base_font_mm, color = "black") +
+  ggh4x::facet_grid2(Mut_type ~ Subtype, scales = 'free', space = 'free_y', independent = 'x') +
+  theme_bw(base_size = base_font_size) + theme(panel.grid = element_blank()) + 
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        strip.text = element_text(margin = margin(t = 1, b = 1, l = 1, r = 1)),
+        legend.position = "top") + 
+    ylab('Median mutations per Mb') +
+    theme(axis.text.x = element_text(angle = 30, hjust = 1, vjust = 1)) + 
+    coord_flip() +
+  scale_x_discrete(labels = sig_labels) +
+  scale_color_manual(values = new_treat_colors, name = "Treatment status") +
+  scale_fill_manual(values = new_treat_colors, name = "Treatment status") +
+  scale_y_continuous(expand = expansion(mult = c(0.05, 0.12))) 
+
+ggsave(gd_sig_bySubtype.abs, filename = paste0(mydir, 'boxplot.SignatureExposure.bySubtype.abs.png'), w = 7, h =4,units = "in", dpi = 300)
+ggsave(gd_sig_bySubtype.abs, filename = paste0(mydir, 'boxplot.SignatureExposure.bySubtype.abs.pdf'), w = 7, h =4,units = "in", dpi = 300)
+
+eoffice::topptx(gd_sig_bySubtype.abs, filename = plot_file, w = 7, h = 4 ,append = T, title = 'Signature with stats' )
+
+
+```
+
+
+## Donut signature attribution (Fig 2E)
+
+```{r donut}
+df_sig <- read_tsv("0.data/Signature.Stability_Attribution.Annot.xls") %>% 
+  mutate(Mut_type = factor(Mut_type, levels = c('SBS', 'DBS', 'ID')))
+
+df_sig %>% group_by(Annotation, Mut_type) %>% summarise(Attr = sum(Mut_contribution)) %>% filter(Annotation == 'DDR')
+
+# color 
+ann_levels <- unique(df_sig$Annotation)
+other_anns <- setdiff(ann_levels, "DDR")
+n_other <- length(other_anns)
+
+if (n_other > 0) {
+  base_pal <- brewer.pal(8, "Set3")
+  pal <- grDevices::colorRampPalette(base_pal)(n_other)
+  ann_cols <- c(
+    setNames(pal, other_anns),
+    DDR = "red"
+  )
+} else {
+  ann_cols <- c(DDR = "red")
+}
+
+# Donut plot
+p <- ggplot(df_sig,
+            aes(x = 2,               
+                y = Mut_contribution,
+                fill = Annotation)) +
+  geom_col(color = "white", width = 1, size = 0.3) +
+  coord_polar(theta = "y") +
+  facet_wrap(~ Mut_type, nrow = 1) +
+  xlim(0.5, 2.5) +
+  scale_fill_manual(values = ann_cols) +
+  geom_text(
+    aes(label = Signature,
+        y = Mut_contribution ),
+    position = position_stack(vjust = 0.5),
+    size = base_font_mm,
+    color = "black",
+    show.legend = FALSE
+  ) +
+  theme_void(base_size = base_font_size) +
+  theme(
+    strip.text = element_text(face = "bold"),
+    legend.title = element_text(face = "bold"),
+    legend.position = "right"
+  ) +
+  labs(fill = "Annotation")
+
+print(p)
+ggsave(p, filename = paste0(mydir, 'donut.attribution.pdf'), w= 9, h = 3)
+
+eoffice::topptx(p, filename = plot_file, w = 6, h = 3 ,append = T, title = 'all mutations number' )
+
+```
+
+
+## Mut pattern among similar signatures (Figure 2A and 2C)
+
+
+```{r cosin Sig blood}
+# SBS101 vs SBSblood vs SBS96A
+df_blood_sig = ref_UK %>% select(MutationsType, SBS101) %>% 
+                       left_join(ref_lymph %>% select(MutationsType, `2022_lymphocyte_SBSblood`)) %>% 
+                       left_join(df_sig_feat %>% select(MutationsType, `Sig S1`))
+cos.blood =   cosine(df_blood_sig %>% select(-MutationsType)) %>% as.matrix()   %>%   as.data.frame() 
+write_tsv(cos.blood, 'Results/1.SignaturePattern/Signature.cosineSimilarity.human_blood.tsv')
+
+plot_sbs(df_blood_sig, ncol = 1)
+eoffice::topptx(last_plot( ),filename = 'Results/1.SignaturePattern/plot.mutPattern.pptx', w = 4, h = 4.5 ,append = T )
+```
+
+
+
+
+```{r cosin Sig SBS9}
+# SBS9 vs RefSig9 vs SBS96C vs POLH vs 
+ref_polh = read_tsv('_Ref/2001_JMB_POLH.signatures.txt')  %>% dplyr::rename(MutationsType = MutationType) 
+ref_aid = read_tsv('_Ref/2015_NC_AID.signatures.txt') %>% dplyr::rename(MutationsType = MutationType) 
+
+df_GC_sig = df_sig_feat %>% select(MutationsType, `Sig S4`, `Sig S9`) %>% 
+  left_join(ref_UK %>% select(MutationsType, Signal_SBS9 = SBS9) )   %>% 
+  left_join(ref_polh) %>% 
+  left_join(ref_COSMIC %>% select(MutationsType, COSMIC_SBS9 = SBS9, COSMIC_SBS85=SBS85)) %>% 
+   # left_join(ref_lymph %>% select(MutationsType, `2022_lymphocyte_SBS9`)) %>%  # same as COSMIC_SBS9
+  left_join(ref_JEM %>% select(MutationsType, G7, K2)) %>% 
+  left_join(ref_aid %>% select(MutationsType, `2015_NC_CLL_Sig.ncAID`)) %>% 
+  identity()
+
+cos.GC =   cosine(df_GC_sig %>% select(-MutationsType)) %>% as.matrix()   %>%   as.data.frame() 
+write_tsv(cos.GC, 'Results/1.SignaturePattern//Signature.cosineSimilarity.POLH.tsv')
+
+plot_sbs(df_GC_sig , ncol = 2)
+eoffice::topptx(last_plot( ),filename = 'Results/1.SignaturePattern/plot.mutPattern.pptx', w = 8, h = 7.5 ,append = T )
+
+p <- pheatmap::pheatmap(cos.GC, cluster_rows = T, cluster_cols = T, 
+                   display_numbers  = round(cos.GC,2) )
+eoffice::topptx(p,filename = 'Results/1.SignaturePattern/plot.mutPattern.pptx', w = 6, h = 5 ,append = T, title = 'cosine_POLH sigs' )
+```
+
+
+## sig exp by subtype
+```{r stat_by_subtype}
+sig_pct = read_tsv('0.data/Signature_exposure.pct.tsv') %>% 
+  gather(Signature, N_mut_pct, -Sample) %>% 
+  left_join(phe) 
+
+sig_pct.bySutype = sig_pct %>% group_by(Signature, Subtype) %>% 
+  summarise(Median_mut_pct = median(N_mut_pct, na.rm = T), Median_mut_pct= round(Median_mut_pct, 1)) %>% 
+  spread(Subtype, Median_mut_pct)
+write_tsv(sig_pct.bySutype, paste0(mydir, 'SignatureExpsoure.Subtype.xls' ))
+  
+
+sig.prop = sig_pct %>%   mutate(present = N_mut_pct >= mutpct_thresh) %>% 
+  group_by(Signature, Subtype) %>% 
+  summarise(Present_sample = sum(present,na.rm=T), Total_sample = n_distinct(Sample), 
+            proportion = Present_sample/Total_sample*100)
+
+write_tsv(sig.prop %>% left_join(sig_pct.bySutype %>% gather(Subtype, Median_mut_pct, -Signature)) %>%
+            mutate(Signature = str_remove(Signature, 'Sig ')) |> 
+            select(Subtype, Signature, proportion, exposure = Median_mut_pct),
+          paste0(mydir, 'Signature.Expsoure_Proportion.Subtype.xls' ))
+
+```
+
+
+
+```{r barplot of signature}
+pb.sbs = data.frame(Signature = names(pal_s13) , count = 1)
+p.sbs = ggbarplot(pb.sbs, x= 'Signature', y = 'count', fill = 'Signature', palette = pal_s13)
+p.dbs = ggbarplot(data.frame(Signature = names(pal_d4) , count = 1), x= 'Signature', y = 'count', fill = 'Signature', palette = pal_d4)
+p.id  = ggbarplot(data.frame(Signature = names(pal_id3) , count = 1), x= 'Signature', y = 'count', fill = 'Signature', palette = pal_id3)
+
+topptx(p.sbs | p.dbs | p.id, filename = plot_file, append = T, w = 6, h = 4 )
+
+```
+
+
+## plot correlation (Fig S1B)
+```{r correlation between signatures}
+
+# correlation scatter
+plot_cor <- function( x,df,y){
+  ggscatter(df, x= x, y = y, add = "reg.line", add.params = list(color = "blue")) + 
+    stat_cor(method = "pearson", output.type = 'text') +
+     stat_cor(method = "spearman", output.type = 'text', cor.coef.name = 'rho', label.x.npc = 'middle')
+}
+
+plot_cor.color <- function(df, x,y){
+  
+  ggscatter(df, x= x, y = y, color = 'Subtype', palette = col_subtype, add = "reg.line", add.params = list(color = "blue")) + 
+    stat_cor(method = "pearson", output.type = 'text') +
+     stat_cor(method = "spearman",  output.type = 'text', cor.coef.name = 'rho', label.x.npc = 'middle') +
+    rremove('legend')
+}
+
+
+pc_D1.1 <- plot_cor.color(df = df_sum, y= 'N_mutation_IGHV', x = 'DBS78A')
+
+eoffice::topptx(plot_grid( pc_D1.3,pc_D1.4, pc_D1.1, nrow = 1) , filename = plot_file, w = 9, h = 2.5,append = T, title = 'DBS78A' )
+
+
+# IGHV mutations
+pc_S4.SHM <- plot_cor.color(df = df_sum, y= 'N_mutation_IGHV', x = 'Sig S4')
+pc_S9.SHM <- plot_cor.color(df = df_sum, y= 'N_mutation_IGHV', x = 'Sig S9')
+pc_S2.SHM <- plot_cor.color(df = df_sum, y= 'N_mutation_IGHV', x = 'Sig S2')
+pc_D1.SHM <- plot_cor.color(df = df_sum, y= 'N_mutation_IGHV', x = 'Sig D1')
+
+eoffice::topptx(plot_grid(pc_D1.SHM,  pc_S4.SHM, pc_S9.SHM, pc_S2.SHM, nrow = 1) , 
+                filename = plot_file, w = 9, h = 2.5,append = T, title = 'IGHV' )
+
+# #IGHV mutations - downsampling by subtype
+# df_sum.f = df_sum %>% group_by(Subtype) %>%
+#   slice_sample(n = 50, replace = FALSE) %>%
+#   ungroup()
+# pc_S4.SHM <- plot_cor.color(df = df_sum.f, y= 'N_mutation_IGHV', x = 'Sig S4')
+# pc_S9.SHM <- plot_cor.color(df = df_sum.f, y= 'N_mutation_IGHV', x = 'Sig S9')
+# pc_S2.SHM <- plot_cor.color(df = df_sum.f, y= 'N_mutation_IGHV', x = 'Sig S2')
+# pc_D1.SHM <- plot_cor.color(df = df_sum.f, y= 'N_mutation_IGHV', x = 'Sig D1')
+# 
+# eoffice::topptx(plot_grid( pc_D1.SHM,pc_S4.SHM,pc_S9.SHM, pc_S2.SHM, nrow = 1) ,
+#                 filename = plot_file, w = 9, h = 2.5,append = T, title = 'Downsampling by Subtype (n=50)' )
+
+```
+

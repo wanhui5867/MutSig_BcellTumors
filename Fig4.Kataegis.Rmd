@@ -1,0 +1,324 @@
+--
+title: "Figure 4: Kataegis"
+author: "hui.wan"
+date: "2026-09-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=TRUE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+mydir = 'Results/4.Kategis/'
+dir.create(mydir)
+plot_file = 'plot.kataegis.pptx'
+
+```
+
+
+# Introduction
+To plot figure 4: Kataegis
+A: Vilplot of kataegis number among subtype
+
+```{r read data}
+df_sum = read_tsv('0.data//Sample_information.xls') %>% filter(!Source %in% c('Dreval_2023', 'Thomas_2023')) # the two cohort did not provide mutations
+df_kat.nosplit = read_tsv('1_Signature/kataegis_signature/Annotation/kataegis_annot.xls')
+df_kat = read_tsv('../Kataegis_2023/Results/rm_apobec_kataegis/Annotation/kataegis_annot_split.xls') %>% 
+  bind_rows(read_tsv('1_Signature/kataegis_signature/Annotation/Newsamples_CLL30DL20memB74/kataegis_annot_split.xls'))
+
+
+df_sum.memB = read_tsv('Results/Revision1/normal_lymphocytes/2_Kataegis/Summary_sample_kataegis.n74.xls')
+df_kat.memB = read_tsv('Results/Revision1/normal_lymphocytes/2_Kataegis//kataegis_annot.xls')
+
+df_sum = df_sum %>% bind_rows(df_sum.memB)
+select_subtype = c(select_subtype,'Memory B')
+```
+
+
+## Vilplot of kataegis number among subtype
+```{r vlnplot}
+df_kat_sum = df_sum %>% 
+  mutate(N_kataegis = if_else(!is.na(N_kataegis), N_kataegis, 0 ),
+         N_kataegis_mutations = if_else(!is.na(N_kataegis_mutations), N_kataegis_mutations, 0 ))
+
+table(df_kat_sum$Subtype)
+df_n_sample =  df_sum %>% group_by(Subtype) %>% summarise(N_sample = n()) %>% 
+  left_join(df_kat_sum %>% group_by(Subtype) %>% summarise(N_sample_have_kataegis = sum(N_kataegis != 0), N_kat_median = median(N_kataegis), N_kat_mean= mean(N_kataegis))) %>% 
+  mutate(pct_sample_have_kat = N_sample_have_kataegis/N_sample * 100)
+
+write_tsv(df_n_sample, paste0(mydir, 'stat.kataegis_number.perSubtype.tsv'))
+
+sum(df_kat_sum$N_kataegis, na.rm = T) #6271
+sum(df_kat_sum$N_kataegis_mutations,  na.rm = T)
+sum(grepl('IG', df_kat$Group )) #3598/6271 = 57.4%
+table(df_kat$Group)
+table(df_kat$kataegis_region)
+sum(grepl('V$', df_kat$kataegis_region ))
+sum( df_kat$kataegis_region == 'S')
+
+
+gv_kat_num <- ggviolin(df_kat_sum %>% filter(Subtype %in% select_subtype) %>%  mutate(Subtype = factor(Subtype, levels = select_subtype)) %>% left_join(df_n_sample) ,
+         x = 'Subtype', y = 'N_kataegis', order = select_subtype,
+         fill = 'pct_sample_have_kat', palette = 'Rd', 
+         #palette = col_select_subtype,
+          width = 1.5,
+         # add = 'median_iqr',add.params = list(size = 0.2) )+
+           add = 'mean_sd',add.params = list(size = 0.2) )+
+
+        # add = "boxplot", add.params = list(fill = "white", size = 0.2, width = 0.1) ) + 
+  ylim(0,20) + 
+  #scale_fill_gradient2(low = "blue", mid = "white", high = "red")
+  scale_fill_material("amber") 
+
+eoffice::topptx(gv_kat_num, filename = paste0(mydir, plot_file), w = 5, h = 3 ,append = T, title = 'Kataegis number (mean_sd)' )
+
+```
+
+
+# below need to modify
+
+```{r k1_region}
+df_kat_sample = read_tsv('1_Signature/kataegis_signature/Annotation/kataegis_annot.region.xls')   %>% filter(!is.na(kataegis_region)) 
+
+
+# df_kat_sample = read_tsv('../Kataegis_2023/Results/rm_apobec_kataegis/kataegis.forheatmap.persample.tsv')
+
+table(df_kat_sample$kataegis_region) # APOBEC =2%; IG 
+
+order_region = c('IGHV', 'IGHD,J,Em', 'S', 'IGLV', 'IGLJ,C', 'IGKV', 'IGKJ,C', 'TSS proximal', 'TSS distal', 'APOBEC')
+
+df_k1_region = df_kat_sample %>% 
+  group_by(kataegis_region) %>% 
+  mutate(kataegis_region = factor(kataegis_region, levels = order_region)) %>% 
+  mutate(K1_contribution_median = median(K1_contribution, na.rm = T)) 
+
+ggboxplot(df_k1_region , x = 'kataegis_region', y = 'K1_contribution', fill = 'K1_contribution_median', outlier.shape = NA ) +
+    scale_fill_gradientn(colors = c("blue", "blue", 'black',  "red", "red"), na.value = 'darkgreen',
+                             values = scales::rescale(c(0, 0.33, 0.5, 0.67,1))) 
+
+eoffice::topptx(last_plot(), filename = paste0(mydir, plot_file), w = 6, h = 3 ,append = T, title = 'Kataegis_region_K1 contribution' )
+
+```
+
+
+
+
+```{r dotplot}
+df_kat_subtype = df_kat_sample %>% 
+  left_join(df_sum %>% select(Subtype, Sample,N_kataegis)) %>% 
+  group_by(Subtype, kataegis_region)  %>% 
+  summarise(K1_contribution = mean(K1_contribution, na.rm = T),
+            N_kataegis_sum = sum(N_kataegis, na.rm = T),
+            N_kataegis_median = median(N_kataegis, na.rm = T)) %>% 
+  left_join(df_sum %>% group_by(Subtype) %>% summarise(N_Sample = n())) %>% 
+  mutate(N_kataegis_per_sample = N_kataegis_sum/N_Sample)  %>% 
+  mutate(Subtype = factor(Subtype, levels = select_subtype),
+         N_kataegis_per_sample_log2 = log2(N_kataegis_per_sample),
+         kataegis_region = factor(kataegis_region, levels = order_region))
+  
+hist(df_kat_subtype$N_kataegis_per_sample, breaks = 100)
+gp_subytpe = ggplot(df_kat_subtype %>% filter(Subtype %in% select_subtype) %>% mutate(Subtype = factor(Subtype, levels = rev(select_subtype)))) +
+  geom_point(aes(x = kataegis_region, y = Subtype, 
+                   color = K1_contribution, size = N_kataegis_per_sample_log2)) +
+  #scale_size_continuous(breaks = c(0.01, 0.1, 0.5, 1, 3, 5), range = c(0,5) ) +
+  scale_size_continuous(breaks = c(-4, -2, 0, 2, 4), range = c(-4,6) ) +
+  scale_color_gradientn(colors = c("blue", "blue", 'black',  "red", "red"), na.value = 'darkgreen',
+                             values = scales::rescale(c(0, 0.33, 0.5, 0.67,1))) + 
+  theme_bw()
+
+# need to re-scalesize
+
+eoffice::topptx(gp_subytpe, filename = paste0(mydir, plot_file), w = 10, h = 3 ,append = T, title = 'Kataegis' )
+
+
+
+```
+
+
+```{r sown_sampling}
+stat_sample = df_sum %>% filter(Subtype %in% select_subtype) %>% group_by(Subtype) %>% summarise(n = n_distinct(Sample))
+n_sample = min(stat_sample$n)
+n_sample = 50
+
+set.seed(123)
+df_dwn = df_sum %>% filter(Subtype %in% stat_sample$Subtype[stat_sample$n > n_sample ]) %>% group_by(Subtype) %>% sample_n(size = n_sample, replace = F) %>% 
+  bind_rows(df_sum %>% filter(Subtype %in% stat_sample$Subtype[stat_sample$n <= n_sample ]))
+
+```
+
+
+```{r K1 contribution}
+
+y.position = df_sum %>% filter(Subtype %in% select_subtype) %>% summarise(y.position = quantile(K1_contribution, 0.92, na.rm = T))
+  
+stat.test.k1 = df_sum %>% filter(Subtype %in% select_subtype, !is.na(K1_contribution)) %>% 
+    bind_rows(df_sum %>% filter(Sample %in% df_dwn$Sample, !is.na(K1_contribution)) %>% mutate(Subtype = 'All')) %>% 
+  wilcox_test(K1_contribution ~ Subtype, ref.group = 'All') %>% adjust_pvalue(method = "bonferroni") %>%
+  add_significance() %>% add_significance(p.col = 'p') %>% mutate(Subtype = group2 )
+write_tsv(stat.test.k1, paste0(mydir, 'pvalue.one-vs-all.K1contribution.tsv'))
+stat.test.k1 = read_tsv( paste0(mydir, 'pvalue.one-vs-all.K1contribution.tsv'))
+
+
+
+gd_k_bySig <- df_sum %>% filter(Subtype %in% select_subtype) %>%
+  mutate(Subtype = factor(Subtype, levels =  select_subtype)) %>% 
+  group_by(Subtype) %>% mutate(K1_contribution_median = median(K1_contribution, na.rm = T)) %>% 
+  #mutate(N_kat_pct = filter_lims(N_kat_pct)) %>% 
+  ggplot( aes(x=Subtype, y=K1_contribution, fill = K1_contribution_median)) + 
+    # ggplot( aes(x=Subtype, y=K1_contribution, fill = Subtype)) + 
+  geom_boxplot(notch=F, outlier.shape = NA , na.rm = T) +
+  # stat_pvalue_manual(stat.test.k1, x='Subtype', y.position = y.position$y.position, hide.ns = T, label = 'p.adj.signif', bracket.size = 0) +
+  #facet_wrap(~ Signature, scale = 'free_x', nrow = 1) +
+  theme_bw() + theme(panel.grid = element_blank()) + 
+  #coord_flip() +
+  # scale_fill_manual(values = col_select_subtype) + 
+  scale_fill_gradientn(colors = c("blue", "blue", 'black',  "red", "red"), na.value = 'darkgreen',
+                             values = scales::rescale(c(0, 0.33, 0.5, 0.67,1))) +
+  rremove('legend')
+eoffice::topptx(gd_k_bySig, filename = paste0(mydir, plot_file), w = 2, h = 6 ,append = T, title = 'K1_contribution' )
+eoffice::topptx(gd_k_bySig, filename = paste0(mydir, plot_file), w = 4, h = 2 ,append = T, title = 'K1_contribution' )
+
+```
+
+
+## Dotplot with filtering Gene
+```{r heatmap with filtered}
+# filter out several genes in each group (< 10% samples)
+df_kat_gene = df_kat_sample %>% left_join(df_sum %>% select(Sample, Subtype)) %>% 
+  group_by(Subtype, Gene, kataegis_region) %>% 
+  summarise(N_kataegis_sum = n(), K1_contribution = mean(K1_contribution)) %>% 
+  left_join(df_sum %>% group_by(Subtype) %>% summarise(N_Sample = n())) %>% 
+  mutate(N_kataegis_per_sample = N_kataegis_sum/N_Sample,
+         N_kataegis_per_sample_log2 = log2(N_kataegis_per_sample)) 
+
+
+gene_list = df_kat_gene %>% 
+  # filter(Subtype %in% order_subtype[1:9]) %>% 
+  filter(N_kataegis_per_sample >= 0.1)  %>% pull(Gene) %>% unique()
+
+
+
+# K1 contribution
+df_kat_heatmap_filter_k1 = df_kat_gene %>% filter(Gene %in% gene_list)  %>% 
+  ungroup() %>% 
+  select(Gene, K1_contribution, Subtype) %>% 
+  spread(Subtype, K1_contribution) %>% 
+  left_join(df_kat_sample %>% select(Gene, kataegis_region, Group, Index) %>% unique()) %>% 
+  #mutate(kataegis_rgion = factor(kataegis_region, levels = order_region)) %>% 
+  arrange(match(kataegis_region, order_region), Index) %>% 
+  filter(!duplicated(Gene))
+
+
+
+annot_col = df_kat_heatmap_filter_k1 %>% select(Gene, Group)  %>% column_to_rownames('Gene')
+ann_colors = list(Group = structure(pal_jco()(5), names = order_region5))
+
+ph_k1 <- pheatmap(subset(df_kat_heatmap_filter_k1, select = c('Gene',order_subtype)) %>% column_to_rownames('Gene') %>% t(),
+                   cluster_rows = F, cluster_cols = F, color = cols_k1, scale = 'none',
+                   annotation_col = annot_col , 
+                   annotation_colors = ann_colors,
+                   column_split = annot_col$Group,
+                  heatmap_legend_param = list(direction = "horizontal"),
+                   annotation_legend = F,
+                  name = 'K1 contribution'
+                   )
+
+
+
+# kataegis number per sample
+df_kat_heatmap_filter_n = df_kat_gene %>% filter(Gene %in% gene_list)  %>% 
+  ungroup() %>% 
+  select(Gene, N_kataegis_per_sample_log2, Subtype) %>% 
+  spread(Subtype, N_kataegis_per_sample_log2) %>% 
+  left_join(df_kat %>% select(Gene, kataegis_region, Group, Index) %>% unique()) %>% 
+  #mutate(kataegis_rgion = factor(kataegis_region, levels = order_region)) %>% 
+  arrange(match(kataegis_region, order_region), Index) %>% 
+  filter(!duplicated(Gene))
+
+
+#annot_col = df_kat_heatmap_filter_n %>% select(Gene, Group)  %>% column_to_rownames('Gene')
+
+ph_kn <- pheatmap(subset(df_kat_heatmap_filter_n, select = c('Gene',order_subtype)) %>% column_to_rownames('Gene') %>% t(),
+                   cluster_rows = F, cluster_cols = F, 
+                  #cellwidth=10, cellheight=10,
+                  #scale = 'column',
+                   annotation_col = annot_col , 
+                   column_split = annot_col$Group,
+                   annotation_colors = ann_colors,
+                   heatmap_legend_param = list(direction = "horizontal"),
+                  annotation_legend = F,
+                   name = 'Kataegis number'
+                   )
+
+
+ph_k1 + ph_kn
+draw(ph_k1  , merge_legend = TRUE, heatmap_legend_side = "bottom")
+
+
+eoffice::topptx(ph_k1, filename = plot_file, w = 8, h = 5 ,append = T, title = 'Kataegis' )
+eoffice::topptx(ph_kn, filename = plot_file, w = 8, h = 5 ,append = T, title = 'Kataegis' )
+
+
+# Dotplot
+plot_kat = df_kat_gene%>% filter(Subtype %in% select_subtype, Gene %in% gene_list) %>%
+                             left_join(df_kat %>% select(Gene, kataegis_region, Group, Index) %>% unique()) %>% 
+                             arrange(match(kataegis_region, order_region), Index) %>%  
+                             mutate(Subtype = factor(Subtype, levels = rev(select_subtype)),
+                                    kataegis_rgion = factor(kataegis_region, levels = order_region))
+gd_kat_bySubtype <- ggplot( plot_kat %>% mutate(Gene = factor(Gene, levels = unique(plot_kat$Gene))) , 
+                           aes(x=Gene, y=Subtype)) + 
+  geom_point(aes(color = K1_contribution, size = N_kataegis_per_sample_log2)) +
+  facet_grid(~ Group, scale = 'free_x', space = 'free') +
+  scale_size_continuous(breaks = c(-4, -2, 0, 2, 4), range = c(-4,6) ) +
+  scale_color_gradientn(colors = c("blue", "blue", 'black',  "red", "red"), na.value = 'darkgreen',
+                             values = scales::rescale(c(0, 0.33, 0.5, 0.67,1))) + 
+  theme_bw() + theme(axis.text.x= element_text(angle = 90, vjust = 0.5, hjust = 1)) 
+eoffice::topptx(gd_kat_bySubtype, filename = plot_file, w = 12, h = 5 ,append = T, title = 'Kataegis_distribution' )
+
+```
+
+
+## Dotplot in DL molecular subtyp
+```{r dot plot}
+dl.lymgen = read_tsv('../Kataegis_2023/Results/LymphGen/userStudy/userStudy_Result.txt') %>% select(Sample = Sample.Name, Subtype.LymphGen = Subtype.Prediction) %>% distinct()
+dl.sv = read_tsv('../Kataegis_2023Results/LymphGen/input.sample.tsv')  %>% select(Sample = Sample.ID, BCL2.transloc, BCL6.transloc)
+dl.sum = df_sum %>% left_join(dl.lymgen )  %>% filter(Disease == 'DLBCL') %>%  left_join(dl.sv  )  
+
+select_lymgen = c('ST2', 'EZB', 'BN2', 'MCD', 'N1')
+
+dl.sum.f = dl.sum %>% filter(Subtype.LymphGen != 'Other', !grepl('\\/',Subtype.LymphGen )) %>% 
+    mutate(Subtype.LymphGen = factor(Subtype.LymphGen, levels =  select_lymgen)) 
+
+dl_kat_sample = df_kat_sample %>% filter(Sample %in% dl.sum.f$Sample)
+
+# kataegis number & K1 for per subtype
+
+dl_kat_subtype = dl_kat_sample %>% left_join(dl.sum.f %>% select(Sample, Subtype.LymphGen)) %>% 
+  group_by(Subtype.LymphGen, kataegis_region)  %>% 
+  summarise(K1_contribution = mean(K1_contribution),
+            N_kataegis_sum = sum(N_kataegis),
+            N_kataegis_median = median(N_kataegis)) %>% 
+  left_join(dl.sum.f %>% group_by(Subtype.LymphGen)  %>% summarise(N_sample = n_distinct(Sample))) %>% 
+  mutate(N_kataegis_per_sample = N_kataegis_sum/N_sample)  %>% 
+  mutate(Subtype.LymphGen = factor(Subtype.LymphGen, levels = select_lymgen),
+         N_kataegis_per_sample_log2 = log2(N_kataegis_per_sample),
+         kataegis_region = factor(kataegis_region, levels = order_region))
+
+
+ggplot(dl_kat_subtype) +
+  geom_point(aes(x = kataegis_region, y = Subtype.LymphGen, 
+                   color = K1_contribution, size = N_kataegis_per_sample_log2)) +
+  #scale_size_continuous(breaks = c(0.01, 0.1, 0.5, 1, 3, 5), range = c(0,5) ) +
+  scale_size_continuous(breaks = c(-4, -2, 0, 2, 4), range = c(-4,6) ) +
+  scale_color_gradientn(colors = c("blue", "blue", 'black',  "red", "red"),  na.value = '#00B050', 
+                             values = scales::rescale(c(0,0.33,0.5, 0.67,1))) + 
+  theme_bw()
+
+eoffice::topptx(last_plot(), filename = plot_file, w = 10, h = 2 ,append = T, title = 'Kataegis' )
+
+```
+

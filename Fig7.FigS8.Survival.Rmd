@@ -1,0 +1,290 @@
+---
+title: "Figure 7: OS"
+author: "hui.wan"
+date: "2026-08-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=TRUE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+mydir = 'Results/7.OS/'
+dir.create(mydir)
+plot_file = 'plot.OS.signature.pptx'
+
+```
+
+
+# Introduction
+To plot figure 7A：signature AUC curve  and Fig S5: subtype-signature-OS
+D: Fitting of IEI-lymphoma patient
+
+
+
+
+# merge OS data
+IGCG provide OS data, but other source did not provide. Thus, we need to merge the OS data of ICGC with ours.
+```{r read data}
+# ICGC:  OS (days)
+df_sum = read_tsv('0.data//Sample_information.xls') 
+
+phe = df_sum %>%  mutate(Subtype = factor(Subtype, level = order_subtype))
+
+df_sum %>% filter(!is.na(OS)) %>% pull(Subtype) %>% table()
+df_sum %>% filter(!is.na(OS)) %>% pull(Disease) %>% table()
+df_sum %>% filter(!is.na(OS)) %>% nrow() # 714
+
+```
+
+
+# OS with median signature exporsure
+```{r OS-Signature}
+library(survival)
+library(survminer)
+
+df_sum_os = df_sum %>% select(Sample,Disease, Subtype, OS, Status, Total_mutations, `Sig S1`:`Sig ID3`, K1_contribution  ) %>% 
+  mutate(OS = OS/365 ) %>% 
+  gather(Signature, Exposure_number, -Sample, -OS, -Status, -Disease, -Subtype, -Total_mutations )  %>% 
+  mutate(Exposure = if_else(Signature == 'K1_contribution', Exposure_number, 
+                             Exposure_number/Total_mutations)) %>% 
+  group_by(Signature) %>% 
+   mutate(median_value = median(Exposure, na.rm= T),  Exposure_group = if_else(Exposure > median_value, 'High', 'Low')) %>%  # 50%-50%
+  # mutate(Q75_value = quantile(Score, 0.75), Q25_value = quantile(Score, 0.25), Expression = ifelse(Score > Q75_value, 'High', ifelse(Score <Q25_value, 'Low', NA))) %>%  # 25% - 25%
+  mutate(Exposure_group = factor(Exposure_group, levels = c('High', 'Low'))) %>% 
+  mutate(OS_status = if_else(Status == 'alive', 0 ,1) ) %>% 
+  filter(!is.na(OS))
+  
+
+# signature
+plot_surve <- function(signature, ppt_filename = 'plot.OS.pptx') {
+    print(paste0(signature, ' starts.'))
+        # signature = 'K1_contribution'
+    fit <- survfit(Surv(OS, OS_status) ~ Exposure_group, data = df_sum_os %>% filter(Signature == signature, !is.na(Exposure)))
+    sum.fit <- summary(fit)$table
+  
+    surv_diff <- survdiff(Surv(OS, OS_status) ~ Exposure_group, data = df_sum_os  %>% filter(Signature == signature, !is.na(Exposure)))
+    surv_diff$pvalue
+    
+  
+    # visualize
+    ggsurvplot(fit,
+              # pval = str_c('p = ', round(surv_diff$pvalue, 3)), 
+              pval = T,
+              conf.int = F,
+              risk.table = F, # Add risk table
+              legend.title = signature,
+              legend.labs = c('High', 'Low'),  
+              ylab = "OS (%)",  # Y轴标题
+              xlab = "Year",  # X轴标题
+              risk.table.col = "strata", # Change risk table color by groups
+              linetype = "strata", # Change line type by groups
+              #surv.median.line = "hv", # Specify median survival
+              ggtheme = theme_classic(), # Change ggplot2 theme
+              palette = c( 'red','blue'))
+    eoffice::topptx(last_plot(), filename = ppt_filename, w=3, h = 3, title =  signature, append = T)
+   
+    
+    return(data.frame(Signature = signature, pvalue = surv_diff$pvalue, High_OS_median= sum.fit[1,7], Low_OS_median = sum.fit[2,7]))
+
+}
+
+# plot_surve('K1_contribution')
+res.sig = map_df(unique(df_sum_os$Signature),plot_surve, ppt_filename = paste0(mydir,plot_file))
+write_tsv(res.sig, paste0(mydir, 'OS.siganture.pvalue.xls'))
+
+
+
+```
+
+
+```{r only plot p<0.05 signatures curves}
+sig.f = res.sig %>% filter(pvalue < 0.05) %>% pull(Signature)
+
+df_sum_os.f = df_sum_os %>% filter(Signature %in% sig.f,!is.na(Exposure))
+
+
+# Survival curve（ Exposure_group + Signature )
+fit <- survfit(Surv(OS, OS_status) ~ Exposure_group + Signature, data = df_sum_os.f)
+
+#  ggsurvplot_facet 
+df_sum_os.f_base <- as.data.frame(df_sum_os.f)
+df_sum_os.f_base$Signature <- as.factor(df_sum_os.f_base$Signature)
+df_sum_os.f_base$Exposure_group <- as.factor(df_sum_os.f_base$Exposure_group)
+
+
+ggsurvplot_facet(
+  fit,
+  data = df_sum_os.f_base,
+  facet.by = "Signature",  # facet by Signature 
+  scale = 'free',
+  ncol = 3,
+  legend.labs = c('High', 'Low'),  
+  palette = c('red', 'blue'),  
+  ylab = "OS (%)", 
+  xlab = "Year",  
+  # xbreaks = seq(0, max(df_sum_os$OS), by = 5),  
+  ggtheme = theme_classic(base_size = 7), # Change ggplot2 theme
+  pval = T,
+  conf.int = F,
+  risk.table = F, # Add risk table
+  risk.table.col = "strata", # Change risk table color by groups
+  linetype = "strata"
+)
+
+eoffice::topptx(last_plot() + rremove('legend'), filename = paste0(mydir, plot_file), w=4, h = 6, append = T)
+
+ggsave(last_plot() + rremove('legend'), filename = paste0(mydir, 'OS-curve.pLT005.pdf'), w=4, h = 4, units = 'in')
+
+```
+
+
+# OS - Disease
+```{r OS-Disease}
+library(survival)
+library(survminer)
+
+
+df_sum %>% filter(!is.na(OS)) %>% pull(Disease) %>% table()
+
+rm(df_sum_os)
+df_sum_os = df_sum %>% select(Sample,Disease, Subtype, OS, Status, Total_mutations, `Sig S1`:`Sig ID3`, K1_contribution  ) %>% 
+  gather(Signature, Exposure_number, -Sample, -OS, -Status, -Disease, -Subtype, -Total_mutations )  %>% 
+  mutate(Exposure = if_else(Signature == 'K1_contribution', Exposure_number, 
+                             Exposure_number/Total_mutations)) %>% 
+  ungroup() %>% 
+  # group_by(Signature, Subtype) %>% 
+   group_by(Signature, Disease) %>% 
+   mutate(median_value = median(Exposure, na.rm= T),  Exposure_group = if_else(Exposure > median_value, 'High', 'Low')) %>%  # 50%-50%
+  # mutate(Q75_value = quantile(Score, 0.75), Q25_value = quantile(Score, 0.25), Expression = ifelse(Score > Q75_value, 'High', ifelse(Score <Q25_value, 'Low', NA))) %>%  # 25% - 25%
+  mutate(Exposure_group = factor(Exposure_group, levels = c('High', 'Low'))) %>% 
+  mutate(OS_status = if_else(Status == 'alive', 0 ,1) ) %>% 
+  filter(!is.na(OS))  %>% 
+  filter(Disease %in% c('CLL', 'MCL', 'BL', 'FL', 'DLBCL'))
+
+
+# calculate association
+cal_surveAsso_disease <- function(signature, disease, ppt_filename = 'plot_OS.pptx') {
+  print(paste0(signature,':', disease, ' starts.'))
+
+  # signature = 'S2'
+  # subtype = 'ABC-DLBCL'
+  mydata = df_sum_os %>% filter(Signature == signature, Disease == disease)
+  fit = coxph(formula = Surv(OS, OS_status) ~ Exposure, data = mydata)
+  sum.fit <- summary(fit)$coefficients[,c("z","Pr(>|z|)")]
+
+  return(data.frame(Signature = signature, Disease = disease, z_score =sum.fit[1],   pvalue = sum.fit[2]))
+
+    
+}
+
+
+cbn_sig_dis = expand.grid(unique(df_sum_os$Signature),unique(df_sum_os$Disease)) %>% arrange(Var2, Var1)
+res.asso = map2_df(cbn_sig_dis$Var1, cbn_sig_dis$Var2 ,cal_surveAsso_disease)
+write_tsv(res.asso, paste0(mydir, 'OS-byDisease.assocaition.xls')) # add new signature name in Excel
+
+
+# plot
+library(pheatmap)
+res.asso = read_tsv(paste0(mydir,'OS-byDisease.assocaition.xls'))
+pf.p = res.asso %>% 
+  mutate(direct_log10p = if_else(z_score > 0,log10(pvalue) , -log10(pvalue) )) %>% 
+  select(Signature, Disease, direct_log10p) %>%
+  mutate(Disease = factor(Disease, levels = c('CLL', 'MCL', 'BL', 'FL', 'DLBCL'))) %>% 
+   spread(Disease, direct_log10p) %>% 
+  column_to_rownames('Signature') 
+
+
+
+# heatmap colored by p --- 
+pheatmap(pf.p, scale = 'none', cluster_cols = F,
+         breaks = seq(-4, 4, length.out = 100), 
+         color = colorRampPalette(c("blue", "white", "red"))(100))
+
+
+# Create a heatmap with pheatmap (p>0.05 = white)
+breaks <- c(seq(-4, log10(0.1), length = 10), seq(-log10(0.1),  4, length = 10))
+colors <- c(colorRampPalette(c("red", "white"))(10),   
+            colorRampPalette(c("white", "blue"))(10))
+pheatmap(pf.p, 
+         scale = "none",  cluster_cols = F,     
+         color = colors, breaks = breaks) 
+
+pdf(paste0(mydir,'pheatmap.OS-byDisease.assocation.p0.1.pdf'), w= 8, h = 4)
+pheatmap(pf.p, 
+         scale = "none",  cluster_cols = F,  cluster_rows = F,   
+         color = colors, breaks = breaks) 
+dev.off()
+
+pdf(paste0(mydir, 'pheatmap.OS-byDisease.assocation.p0.1.showNumber.pdf'), w= 8, h = 4)
+pheatmap(pf.p, 
+         scale = "none",  cluster_cols = F, cluster_rows = F,   
+         display_numbers = T, number_format = "%.1f", 
+         color = colors, breaks = breaks) 
+dev.off()
+
+```
+
+
+# compare good and outcome subgroup (Fig 7B)
+```{r outcome-subtype}
+df_sum.pct = read_tsv('0.data/Signature_exposure.pct.tsv') %>%
+  left_join(df_sum %>% select(Sample, Subtype, K1_contribution)) 
+
+order.subtype.select = c('U-CLL', 'M-CLL', 'cMCL', 'nnMCL', 'ABC-DLBCL','GCB-DLBCL')
+outcome.group = data.frame(Subtype = order.subtype.select,
+                           Outcome = c('Poor', 'Good','Poor', 'Good','Poor', 'Good' ))
+col.outcome = structure(c('grey', 'white'), names = c('Poor', 'Good'))
+subgroup_comparisons <- list( c('U-CLL', 'M-CLL'), c('cMCL', 'nnMCL'), c('GCB-DLBCL', 'ABC-DLBCL') )
+
+df_sum.sub = df_sum.pct %>% 
+  # select(-K1, -K2) %>% 
+  gather(Signature, exposure_pct, -Sample, -Subtype) %>% 
+  right_join(outcome.group)   %>% 
+  group_by(Signature) %>%  mutate(exposure_pct = filter_lims(exposure_pct)) %>% 
+  mutate(Signature = factor(Signature, levels = c('K1_contribution', str_c('S', 1:16), str_c('D',1:4), str_c('ID', 1:3) )),
+         Subtype = factor(Subtype, order.subtype.select))
+
+# ggboxplot(df_sum.pct,x = 'Subtype', y = 'K1_contribution', fill = 'Outcome', palette = col.outcome) +
+#   stat_compare_means(comparisons = subgroup_comparisons)
+
+ggboxplot(df_sum.sub,
+          x = 'Subtype', y = 'exposure_pct', facet.by = 'Signature', scale = 'free_y',
+          fill = 'Outcome', palette = col.outcome, outlier.shape = NA) +
+  stat_compare_means(comparisons = subgroup_comparisons) 
+  # scale_y_continuous(expand = expansion(mult = c(0, 0.001)))
+
+eoffice::topptx(last_plot(), filename = plot_file, w = 8, h = 6 ,append = T, title = 'signature-prognosis' )
+
+```
+
+
+## outcome-DL subtyp (Fig 7C)
+```{r outcome-DL subtype}
+dl.lymgen = read_tsv('Results/LymphGen/userStudy/userStudy_Result.txt') %>% select(Sample = Sample.Name, Subtype.LymphGen = Subtype.Prediction) %>% distinct() %>% 
+    filter(Subtype.LymphGen != 'Other', !grepl('\\/',Subtype.LymphGen )) %>% 
+    mutate(Subtype.LymphGen = factor(Subtype.LymphGen, levels =  select_lymgen)) 
+
+order.lymgen.select = c('ST2', 'EZB', 'BN2', 'MCD', 'N1')
+col.lymgen = structure(brewer.pal(n=5, name = 'Greys'), names = order.lymgen.select)
+
+df_sum.lymgen= df_sum %>% right_join(dl.lymgen)
+
+# pvalue: one-vs-all
+samples = dl.sum.f %>% filter(Subtype.LymphGen != 'N1') %>% group_by(Subtype.LymphGen) %>% sample_n(size = 20, replace = F)  %>% pull(Sample)
+
+y.position = dl.sum.f %>% filter(Subtype %in% select_subtype) %>% summarise(y.position = quantile(K1_contribution, 0.92, na.rm = T))
+  
+stat.test.k1 = dl.sum.f %>% filter(Subtype.LymphGen != 'N1', !is.na(K1_contribution)) %>% 
+    bind_rows(dl.sum.f %>% filter(Sample %in% samples, !is.na(K1_contribution)) %>% mutate(Subtype.LymphGen = 'All')) %>% 
+  wilcox_test(K1_contribution ~ Subtype.LymphGen, ref.group = 'All') %>% adjust_pvalue(method = "bonferroni") %>%
+  add_significance() %>% add_significance(p.col = 'p') %>% mutate(Subtype.LymphGen = group2 )
+
+ggboxplot(df_sum.sub,x = 'Subtype', y = 'K1_contribution', fill = 'Outcome', palette = col.outcome) +
+  stat_compare_means(comparisons = subgroup_comparisons)
+
+```

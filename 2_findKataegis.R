@@ -36,12 +36,12 @@ library(tibbletime)  ## rollify
 ###--------- GOLABLE Define: data load and functions ----------
 
 chr24 = str_c('chr', c(1:22, 'X', 'Y'))
-ref_hg19 = read_tsv('~/project/Kataegis/_Ref/hg19.chrom.sizes', col_names = c('Chr', 'size')) %>% filter(Chr %in% chr24) %>% 
+ref_hg19 = read_tsv('~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis_2023/_Ref/hg19.chrom.sizes', col_names = c('Chr', 'size')) %>% filter(Chr %in% chr24) %>% 
   arrange(match(Chr, chr24)) %>% 
   mutate(ChrPos = cumsum(size),
          ChrDif = c(0, cumsum(size)[-24])) 
 
-df_igh = read_tsv('~/project/Kataegis/_Ref/IGH.region.forUCSV.tsv', skip = 3, col_names = F)
+df_igh = read_tsv('~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis_2023/_Ref/IGH.region.forUCSV.tsv', skip = 3, col_names = F)
 
 
 col_sig6 = structure(c('skyblue', "black", "firebrick1", "gray", "darkolivegreen2", "pink"),
@@ -96,7 +96,7 @@ my.fisher.test.p.value <- function(...){
 
 
 # read from forSigprofile file
-#myfile = '~/project//1_Signature/Matrix/all.wgs.txt'
+# myfile = 'memoryB.SNV.txt'
 myfile = opt$inputdir
 df_forSig = read_tsv(myfile, col_names = T)  
 
@@ -124,7 +124,7 @@ df_all = df_forSig %>%
 n_sample = length(unique(df_all$Sample))
 
 ##---------1. calculate IMD =  mutation_position - next_mut_posi  ----- 
-#dir1 = './2_Kataegis//'
+# dir1 = './2_Kataegis//'
 dir1 = opt$outdir
 dir.create(dir1)
 
@@ -283,7 +283,7 @@ write_tsv(df_IGH_forUSCS, paste0(dir1,'5.IGH.select.forUCSC.tsv'), col_names = F
 
 ## prepare for forSigProfiler
 df_kataegis_forSigProfile = df_ktg_Mut %>% 
-  left_join(df_forSig %>% select(Project, Sample) %>% distinct()) %>% 
+  left_join(df_forSig %>% select( Sample, Project) %>% distinct()) %>% 
   mutate( Sample = str_c(Sample , Chr, index, sep = '|') ) %>% 
   transmute(Project = Project, Sample = Sample, ID = index, 
             Genome = 'GRCh37', mut_type = 'SNV',  chrom = Chr, 

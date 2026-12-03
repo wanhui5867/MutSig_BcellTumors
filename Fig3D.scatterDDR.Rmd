@@ -1,0 +1,557 @@
+---
+title: "DDR mutations and signature"
+author: "hui.wan"
+date: "2026-09-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=FALSE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+library(patchwork)
+base_font_size = 7
+```
+
+# Introduction
+For Scatter of DDR:
+- Scatter of sample: whehter DDR_mut sample show higher TMB and corresponding signature Exposure
+
+```{r read}
+order_ddr = c('BER', 'NER', 'MMR', 'HR', 'NHEJ', "FA" , "DDR" ,  "DNA replication" ,  "CCC" )
+df_sum = read_tsv('0.data/Sample_information.xls')
+plot_file = 'Results/3.DDR/DDR_plot.pptx'
+```
+
+## Scatter: TMB vs DDR signature exposure (by pathway mutation status)
+
+```{r scatter TMB vs DDR sig exposure, cache=FALSE}
+col_ddr_pathway = c(
+  'None' = 'grey70',
+  'BER' = '#FF7F00',
+  'NER' = '#377EB8',
+  'MMR' = '#E41A1C',
+  'HR' = '#4DAF4A',
+  'NHEJ' = '#A65628',
+  'FA' = '#F781BF',
+  'DDR' = '#984EA3',
+  'DNA replication' = '#8DD3C7',
+  'CCC' = '#FFD92F',
+  'Multiple' = 'black'
+)
+
+sig_pathway_map = read_tsv('0.data/Signature.Stability_Attribution.Annot.xls') %>%
+  filter(Annotation == 'DDR') %>%
+  mutate(
+    Pathway = case_when(
+      Label == 'dMMR' ~ 'MMR',
+      Label == 'dBER' ~ 'BER',
+      Label == 'dNER' ~ 'NER',
+      Label == 'dHR' ~ 'HR',
+      TRUE ~ NA_character_
+    ),
+    Sig_col = str_c('Sig ', Signature)
+  ) %>%
+  filter(!is.na(Pathway)) %>%
+  select(Sig_col, Pathway, Mut_type)
+
+sig_cols_ddr = unique(sig_pathway_map$Sig_col)
+
+sig_exp_by_pathway_type = df_sum %>%
+  select(Sample, all_of(sig_cols_ddr)) %>%
+  gather(Sig_col, N_mut, -Sample) %>%
+  left_join(sig_pathway_map, by = 'Sig_col') %>%
+  group_by(Sample, Pathway, Mut_type) %>%
+  summarise(sig_exp = sum(N_mut, na.rm = TRUE) / 3000, .groups = 'drop') %>%
+  mutate(col = str_c(Pathway, Mut_type, sep = '_')) %>%
+  select(Sample, col, sig_exp) %>%
+  spread(col, sig_exp, fill = 0) %>%
+  rename_with(~ str_c(., '_sig_exp'), -Sample)
+
+sig_exp_ddr_by_type = df_sum %>%
+  select(Sample, all_of(sig_cols_ddr)) %>%
+  gather(Sig_col, N_mut, -Sample) %>%
+  left_join(sig_pathway_map, by = 'Sig_col') %>%
+  group_by(Sample, Mut_type) %>%
+  summarise(sig_exp = sum(N_mut, na.rm = TRUE) / 3000, .groups = 'drop') %>%
+  mutate(col = str_c('DDR_', Mut_type)) %>%
+  select(Sample, col, sig_exp) %>%
+  spread(col, sig_exp, fill = 0) %>%
+  rename_with(~ str_c(., '_sig_exp'), -Sample)
+
+sig_pct_long = read_tsv('0.data/Signature_exposure.pct.tsv') %>%
+  select(Sample, all_of(sig_cols_ddr)) %>%
+  gather(Sig_col, sig_pct, -Sample) %>%
+  inner_join(sig_pathway_map, by = 'Sig_col')
+
+sig_pct_by_pathway_type = sig_pct_long %>%
+  group_by(Sample, Pathway, Mut_type) %>%
+  summarise(sig_pct = sum(sig_pct, na.rm = TRUE), .groups = 'drop') %>%
+  mutate(col = str_c(Pathway, Mut_type, sep = '_')) %>%
+  select(Sample, col, sig_pct) %>%
+  spread(col, sig_pct, fill = 0) %>%
+  rename_with(~ str_c(., '_pct'), -Sample)
+
+sig_pct_ddr_by_type = sig_pct_long %>%
+  group_by(Sample, Mut_type) %>%
+  summarise(sig_pct = sum(sig_pct, na.rm = TRUE), .groups = 'drop') %>%
+  mutate(col = str_c('DDR_', Mut_type)) %>%
+  select(Sample, col, sig_pct) %>%
+  spread(col, sig_pct, fill = 0) %>%
+  rename_with(~ str_c(., '_pct'), -Sample)
+
+df_pathway_label = df_sum %>%
+  select(Sample, one_of(order_ddr)) %>%
+  gather(DDR_pathway, genes, -Sample) %>%
+  filter(!is.na(genes)) %>%
+  group_by(Sample) %>%
+  summarise(
+    n_pathway_mut = n_distinct(DDR_pathway),
+    pathways = paste(sort(unique(DDR_pathway)), collapse = '+'),
+    DDR_pathway_label = if_else(n_pathway_mut > 1, 'Multiple', first(DDR_pathway)),
+    .groups = 'drop'
+  ) %>%
+  right_join(df_sum %>% select(Sample), by = 'Sample') %>%
+  mutate(
+    n_pathway_mut = if_else(is.na(n_pathway_mut), 0L, n_pathway_mut),
+    pathways = if_else(is.na(pathways), '', pathways),
+    pathways_label = str_replace_all(pathways, 'DNA replication', 'DNArep'),
+    DDR_pathway_label = if_else(is.na(DDR_pathway_label), 'None', DDR_pathway_label),
+    DDR_pathway_label = factor(DDR_pathway_label, levels = names(col_ddr_pathway))
+  )
+
+df_scatter = df_sum %>%
+  mutate(
+    SBS_per_Mb = SBS / 3000,
+    DINUC_per_Mb = DINUC / 3000,
+    INDEL_per_Mb = INDEL / 3000,
+    Mutation_per_Mb = Total_mutations / 3000
+  ) %>%
+  left_join(df_pathway_label, by = 'Sample') %>%
+  left_join(sig_exp_by_pathway_type, by = 'Sample') %>%
+  left_join(sig_exp_ddr_by_type, by = 'Sample') %>%
+  left_join(sig_pct_by_pathway_type, by = 'Sample') %>%
+  left_join(sig_pct_ddr_by_type, by = 'Sample')
+
+infer_mut_type <- function(xshow) {
+  if (grepl('_SBS(_|$)', xshow)) return('SBS')
+  if (grepl('_DBS(_|$)', xshow)) return('DBS')
+  if (grepl('_ID(_|$)', xshow)) return('ID')
+  if (grepl('_sig_exp$', xshow) && !grepl('total', xshow)) return('SBS')
+  'Total'
+}
+
+mut_type_mb_col <- c(
+  SBS = 'SBS_per_Mb', DBS = 'DINUC_per_Mb', ID = 'INDEL_per_Mb', Total = 'Mutation_per_Mb'
+)
+mut_type_mb_lab <- c(
+  SBS = 'SBS mutations per Megabase',
+  DBS = 'DINUC mutations per Megabase',
+  ID = 'INDEL mutations per Megabase',
+  Total = 'Mutations per Megabase'
+)
+scatter_panels_mutMb = list(
+  list(panel = 'MMR_SBS', xshow = 'MMR_SBS_sig_exp', x_pathway = 'MMR', require_x_pos = FALSE),
+  list(panel = 'MMR_DBS', xshow = 'MMR_DBS_sig_exp', x_pathway = 'MMR', require_x_pos = FALSE),
+  list(panel = 'MMR_ID',  xshow = 'MMR_ID_sig_exp',  x_pathway = 'MMR', require_x_pos = FALSE),
+  list(panel = 'NER_SBS', xshow = 'NER_SBS_sig_exp', x_pathway = 'NER', require_x_pos = FALSE),
+  list(panel = 'HR_SBS',  xshow = 'HR_SBS_sig_exp',  x_pathway = 'HR',  require_x_pos = FALSE),
+  list(panel = 'BER_SBS', xshow = 'BER_SBS_sig_exp', x_pathway = 'BER', require_x_pos = FALSE)
+)
+scatter_panels_pct = list(
+  list(panel = 'MMR_SBS', xshow = 'MMR_SBS_pct', x_pathway = 'MMR', require_x_pos = FALSE),
+  list(panel = 'MMR_DBS', xshow = 'MMR_DBS_pct', x_pathway = 'MMR', require_x_pos = FALSE),
+  list(panel = 'MMR_ID',  xshow = 'MMR_ID_pct',  x_pathway = 'MMR', require_x_pos = FALSE),
+  list(panel = 'NER_SBS', xshow = 'NER_SBS_pct', x_pathway = 'NER', require_x_pos = FALSE),
+  list(panel = 'HR_SBS',  xshow = 'HR_SBS_pct',  x_pathway = 'HR',  require_x_pos = FALSE),
+  list(panel = 'BER_SBS', xshow = 'BER_SBS_pct', x_pathway = 'BER', require_x_pos = FALSE)
+)
+scatter_prepare_plot_df <- function(
+    mydf, xshow, x_pathway = NULL, require_x_pos = TRUE, strict_pos = FALSE) {
+  mut_type = infer_mut_type(xshow)
+  yshow = mut_type_mb_col[[mut_type]]
+  x_pos = strict_pos || require_x_pos
+  plot_df = mydf %>%
+    filter(
+      !is.na(.data[[xshow]]),
+      if (x_pos) .data[[xshow]] > 0 else .data[[xshow]] >= 0,
+      .data[[yshow]] > 0
+    ) %>%
+    mutate(
+      x_plot = .data[[xshow]],
+      y_plot = .data[[yshow]]
+    )
+  if (!is.null(x_pathway)) {
+    plot_df = plot_df %>%
+      mutate(
+        Mut_status = factor(
+          if_else(is.na(.data[[x_pathway]]), 'Unmutated', 'Mutated'),
+          levels = c('Mutated', 'Unmutated')
+        )
+      )
+  }
+  list(plot_df = plot_df, mut_type = mut_type)
+}
+
+scatter_wilcox_table <- function(mydf, panels, analysis_type = c('mut_Mb', 'exp_pct')) {
+  analysis_type = match.arg(analysis_type)
+  map_dfr(panels, function(panel_spec) {
+    prep = scatter_prepare_plot_df(
+      mydf, panel_spec$xshow, x_pathway = panel_spec$x_pathway,
+      require_x_pos = panel_spec$require_x_pos
+    )
+    plot_df = prep$plot_df
+    mut_type = prep$mut_type
+    if (nrow(plot_df) == 0 || n_distinct(plot_df$Mut_status) < 2) {
+      return(tibble(
+        panel = panel_spec$panel, analysis = analysis_type, x_pathway = panel_spec$x_pathway,
+        mut_type = mut_type, metric = NA_character_, comparison = 'Mutated vs Unmutated',
+        pvalue = NA_real_, p.signif = NA_character_
+      ))
+    }
+    x_metric = if (analysis_type == 'exp_pct') 'exp_pct' else 'sig_exp'
+    bind_rows(
+      plot_df %>% rstatix::wilcox_test(x_plot ~ Mut_status) %>% mutate(metric = x_metric),
+      plot_df %>% rstatix::wilcox_test(y_plot ~ Mut_status) %>% mutate(metric = 'mut_Mb')
+    ) %>%
+      rstatix::add_significance(
+        'p', cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, 1),
+        symbols = c('****', '***', '**', '*', 'ns')
+      ) %>%
+      transmute(
+        panel = panel_spec$panel, analysis = analysis_type,
+        x_pathway = panel_spec$x_pathway, mut_type = mut_type, metric,
+        comparison = 'Mutated vs Unmutated', pvalue = p, p.signif
+      )
+  })
+}
+
+format_scatter_pval_table <- function(tbl) {
+  mut_mb = tbl %>% filter(metric == 'mut_Mb') %>%
+    select(panel, p_mut_Mb = pvalue, p.signif_mut_Mb = p.signif)
+  exp = tbl %>% filter(metric != 'mut_Mb') %>%
+    select(panel, p_exp = pvalue, p.signif_exp = p.signif)
+  tbl %>% distinct(panel, x_pathway, mut_type) %>%
+    left_join(mut_mb, by = 'panel') %>% left_join(exp, by = 'panel')
+}
+
+pad_log10_limits <- function(v, log_pad = 0.12) {
+  rng = range(v, na.rm = TRUE)
+  log_rng = log10(rng)
+  10^c(log_rng[1] - log_pad, log_rng[2] + log_pad)
+}
+
+log10_pow10_breaks <- function(limits) {
+  10^seq(floor(log10(limits[1])), ceiling(log10(limits[2])))
+}
+
+log10_pow10_labels <- function(breaks) {
+  parse(text = paste0('10^', round(log10(breaks), 0)))
+}
+
+make_log10_scale <- function(limits, axis = c('x', 'y')) {
+  axis = match.arg(axis)
+  breaks = log10_pow10_breaks(limits)
+  scale_fun = if (axis == 'x') scale_x_log10 else scale_y_log10
+  scale_fun(
+    breaks = breaks,
+    labels = log10_pow10_labels(breaks),
+    expand = expansion(mult = c(0, 0))
+  )
+}
+
+scatter_ddr_tmb <- function(
+    mydf, xshow, xlab, x_pathway = NULL, label_multiple = FALSE,
+    require_x_pos = TRUE, marginal = FALSE, base_font_size = 7,
+    log10_scale = FALSE) {
+
+  prep = scatter_prepare_plot_df(
+    mydf, xshow, x_pathway, require_x_pos, strict_pos = log10_scale
+  )
+  plot_df = prep$plot_df
+  ylab_main = mut_type_mb_lab[[prep$mut_type]]
+
+  if (label_multiple) {
+    plot_df = plot_df %>% mutate(
+      label_text = if_else(
+        label_multiple & DDR_pathway_label == 'Multiple' & n_pathway_mut >= 3,
+        pathways_label, NA_character_
+      )
+    )
+  }
+
+  x_q99 = plot_df$x_plot %>% quantile(0.99, na.rm = TRUE)
+  y_q99 = plot_df$y_plot %>% quantile(0.99, na.rm = TRUE)
+  if (log10_scale) {
+    xlim_plot = pad_log10_limits(plot_df$x_plot)
+    ylim_plot = pad_log10_limits(plot_df$y_plot)
+  } else {
+    xlim_plot = c(0, x_q99 * 1.05 * 1.12)
+    ylim_plot = c(0, y_q99 * 1.05 * 1.12)
+  }
+
+  p_main = ggplot(plot_df, aes(x = x_plot, y = y_plot)) +
+    geom_point(aes(color = DDR_pathway_label), shape = 16, size = 1.1, alpha = 0.85) +
+    scale_color_manual(values = col_ddr_pathway, drop = FALSE) +
+    theme_bw(base_size = base_font_size) +
+    theme(panel.grid = element_blank(), legend.title = element_blank()) +
+    xlab(xlab) + ylab(ylab_main)
+
+  if (log10_scale) {
+    p_main = p_main +
+      make_log10_scale(xlim_plot, 'x') +
+      make_log10_scale(ylim_plot, 'y') +
+      coord_cartesian(xlim = xlim_plot, ylim = ylim_plot, clip = 'off', expand = FALSE)
+  } else {
+    p_main = p_main + coord_cartesian(xlim = xlim_plot, ylim = ylim_plot, expand = FALSE)
+  }
+
+  if (!is.null(x_pathway)) {
+    border_df = plot_df %>% filter(
+      DDR_pathway_label == x_pathway |
+        (DDR_pathway_label == 'Multiple' & !is.na(.data[[x_pathway]]))
+    )
+    if (nrow(border_df) > 0) {
+      p_main = p_main + geom_point(
+        data = border_df, aes(x = x_plot, y = y_plot, fill = DDR_pathway_label),
+        shape = 21, colour = col_ddr_pathway[[x_pathway]],
+        size = 1.3, alpha = 0.85, stroke = 0.5,
+        inherit.aes = FALSE, show.legend = FALSE
+      ) + scale_fill_manual(values = col_ddr_pathway, drop = FALSE)
+    }
+  }
+
+  if (!marginal || is.null(x_pathway)) {
+    return(p_main + theme(legend.position = 'none'))
+  }
+
+  fill_mut = c('Mutated' = col_ddr_pathway[[x_pathway]], 'Unmutated' = 'grey90')
+  theme_marginal = theme(
+    panel.grid = element_blank(), legend.position = 'none',
+    axis.title = element_blank(), axis.text = element_blank(),
+    axis.ticks = element_blank(), axis.line = element_blank(),
+    panel.border = element_blank(),
+    panel.background = element_rect(fill = 'white', colour = NA),
+    plot.background = element_rect(fill = 'white', colour = NA),
+    plot.margin = margin(0, 0, 0, 0, 'pt')
+  )
+
+  label_q95 = plot_df %>% group_by(Mut_status) %>%
+    summarise(
+      x_q95 = quantile(x_plot, 0.95, na.rm = TRUE),
+      y_q95 = quantile(y_plot, 0.95, na.rm = TRUE), .groups = 'drop'
+    )
+
+  pval_top = plot_df %>% rstatix::wilcox_test(x_plot ~ Mut_status) %>%
+    rstatix::add_significance(
+      'p', cutpoints = c(0, 0.0001, 0.001, 0.01, 0.05, 1),
+      symbols = c('****', '***', '**', '*', 'ns')
+    ) %>%
+    mutate(
+      xmin = if (log10_scale) min(plot_df$x_plot, na.rm = TRUE) else 0,
+      xmax = max(label_q95$x_q95, na.rm = TRUE),
+      y.position = 2.35
+    )
+
+  p_top = ggplot(plot_df, aes(x = x_plot, y = Mut_status, fill = Mut_status)) +
+    geom_boxplot(orientation = 'y', outlier.shape = NA, width = 0.55, linewidth = 0.3) +
+    scale_fill_manual(values = fill_mut, drop = FALSE) +
+    {if (log10_scale) make_log10_scale(xlim_plot, 'x') else NULL} +
+    scale_y_discrete(limits = c('Mutated', 'Unmutated'), expand = expansion(add = 0.08)) +
+    stat_pvalue_manual(
+      pval_top, mapping = aes(xmin = xmin, xmax = xmax, y.position = y.position, label = p.signif),
+      tip.length = 0, bracket.size = 0.3, coord.flip = TRUE, inherit.aes = FALSE,
+      size = base_font_size / .pt
+    ) +
+    coord_cartesian(xlim = xlim_plot, clip = 'off', expand = FALSE) +
+    theme_bw(base_size = base_font_size) +
+    theme_marginal + theme(plot.margin = margin(t = 0, r = 0, b = -20, l = 0, unit = 'pt'))
+
+  y_label_sig = max(label_q95$y_q95, na.rm = TRUE)
+  if (log10_scale) {
+    y_label_sig = min(max(y_label_sig, ylim_plot[1]), ylim_plot[2])
+  }
+
+  p_right = ggplot(plot_df, aes(x = Mut_status, y = y_plot, fill = Mut_status)) +
+    geom_boxplot(outlier.shape = NA, width = 0.65, linewidth = 0.3) +
+    scale_fill_manual(values = fill_mut, drop = FALSE) +
+    scale_x_discrete(limits = c('Mutated', 'Unmutated'), expand = expansion(add = 0.08)) +
+    {if (log10_scale) make_log10_scale(ylim_plot, 'y') else NULL} +
+    stat_compare_means(
+      comparisons = list(c('Mutated', 'Unmutated')), method = 'wilcox', label = 'p.signif',
+      tip.length = 0, bracket.size = 0.3,
+      label.y = y_label_sig,
+      size = base_font_size / .pt, vjust = -0.3
+    ) +
+    coord_cartesian(ylim = ylim_plot, clip = 'off', expand = FALSE) +
+    theme_bw(base_size = base_font_size) +
+    theme_marginal + theme(plot.margin = margin(t = 0, r = 0, b = 0, l = -20, unit = 'pt'))
+
+  p_main = p_main + theme(legend.position = 'none') +
+    theme(plot.margin = margin(t = -10, r = -10, b = 0, l = 0, unit = 'pt'))
+
+  cowplot::plot_grid(
+    p_top, NULL, p_main, p_right,
+    ncol = 2, nrow = 2, rel_widths = c(3, 0.72), rel_heights = c(0.55, 3),
+    align = 'hv', axis = 'tblr'
+  )
+}
+
+```
+
+
+### Scater: TMB vs DDR 
+```{r}
+
+sp.mmr.sbs = scatter_ddr_tmb(df_scatter, xshow = 'MMR_SBS_sig_exp', xlab = 'MMR SBS signature exposure (Mut/Mb)', x_pathway = 'MMR', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.mmr.dbs = scatter_ddr_tmb(df_scatter, xshow = 'MMR_DBS_sig_exp', xlab = 'MMR DBS signature exposure (Mut/Mb)', x_pathway = 'MMR', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.mmr.id  = scatter_ddr_tmb(df_scatter, xshow = 'MMR_ID_sig_exp',  xlab = 'MMR ID signature exposure (Mut/Mb)',  x_pathway = 'MMR', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.ner = scatter_ddr_tmb(df_scatter, xshow = 'NER_SBS_sig_exp', xlab = 'NER SBS signature exposure (Mut/Mb)', x_pathway = 'NER', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.hr  = scatter_ddr_tmb(df_scatter, xshow = 'HR_SBS_sig_exp',  xlab = 'HR SBS signature exposure (Mut/Mb)',  x_pathway = 'HR',  require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.ber = scatter_ddr_tmb(df_scatter, xshow = 'BER_SBS_sig_exp', xlab = 'BER SBS signature exposure (Mut/Mb)', x_pathway = 'BER', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.total.sbs = scatter_ddr_tmb(df_scatter, xshow = 'DDR_SBS_sig_exp', xlab = 'DDR SBS signature exposure (Mut/Mb)', require_x_pos = FALSE, base_font_size = base_font_size)
+sp.total.dbs = scatter_ddr_tmb(df_scatter, xshow = 'DDR_DBS_sig_exp', xlab = 'DDR DBS signature exposure (Mut/Mb)', require_x_pos = FALSE, base_font_size = base_font_size)
+sp.total.id  = scatter_ddr_tmb(df_scatter, xshow = 'DDR_ID_sig_exp',  xlab = 'DDR ID signature exposure (Mut/Mb)',  require_x_pos = FALSE, base_font_size = base_font_size)
+
+scatter_plot = wrap_plots(
+  sp.mmr.sbs, sp.mmr.dbs, sp.mmr.id, sp.ner, sp.hr, sp.ber,
+  sp.total.sbs, sp.total.dbs, sp.total.id, ncol = 3
+)
+scatter_plot
+
+ggsave('Results/3.DDR/scatter_boxplot.TMB_vs_DDRsigExposure.pdf',
+       plot = scatter_plot, w = 9, h = 9, units = 'in')
+
+tbl_pval_mutMb = scatter_wilcox_table(df_scatter, scatter_panels_mutMb, analysis_type = 'mut_Mb') %>%
+  format_scatter_pval_table()
+knitr::kable(tbl_pval_mutMb, digits = 4, caption = 'Wilcoxon test: mut/Mb scatter panels (Mutated vs Unmutated)')
+write_tsv(tbl_pval_mutMb, 'Results/3.DDR/scatter_boxplot.wilcox_mutMb.tsv')
+```
+
+
+### Scatter: TMB vs DDR signature exposure (%)
+
+```{r scatter TMB vs DDR sig pct, cache=FALSE}
+sp.mmr.sbs = scatter_ddr_tmb(df_scatter, xshow = 'MMR_SBS_pct', xlab = 'MMR SBS exposure (%)', x_pathway = 'MMR', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.mmr.dbs = scatter_ddr_tmb(df_scatter, xshow = 'MMR_DBS_pct', xlab = 'MMR DBS exposure (%)', x_pathway = 'MMR', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.mmr.id  = scatter_ddr_tmb(df_scatter, xshow = 'MMR_ID_pct',  xlab = 'MMR ID exposure (%)',  x_pathway = 'MMR', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.ner.pct = scatter_ddr_tmb(df_scatter, xshow = 'NER_SBS_pct', xlab = 'NER SBS exposure (%)', x_pathway = 'NER', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.hr.pct  = scatter_ddr_tmb(df_scatter, xshow = 'HR_SBS_pct',  xlab = 'HR SBS exposure (%)',  x_pathway = 'HR',  require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.ber.pct = scatter_ddr_tmb(df_scatter, xshow = 'BER_SBS_pct', xlab = 'BER SBS exposure (%)', x_pathway = 'BER', require_x_pos = FALSE, marginal = TRUE, base_font_size = base_font_size)
+sp.total.sbs = scatter_ddr_tmb(df_scatter, xshow = 'DDR_SBS_pct', xlab = 'DDR SBS exposure (%)', require_x_pos = FALSE, base_font_size = base_font_size)
+sp.total.dbs = scatter_ddr_tmb(df_scatter, xshow = 'DDR_DBS_pct', xlab = 'DDR DBS exposure (%)', require_x_pos = FALSE, base_font_size = base_font_size)
+sp.total.id  = scatter_ddr_tmb(df_scatter, xshow = 'DDR_ID_pct',  xlab = 'DDR ID exposure (%)',  require_x_pos = FALSE, base_font_size = base_font_size)
+
+ggsave('Results/3.DDR/scatter_boxplot.TMB_vs_DDRsigExposure.legend.pdf',
+  plot = scatter_ddr_tmb(df_scatter, xshow = 'DDR_SBS_pct', xlab = 'DDR SBS exposure (%)',
+    require_x_pos = FALSE, base_font_size = base_font_size) + theme(legend.position = 'top'),
+  w = 6, h = 6, units = 'in')
+
+scatter_plot_pct = wrap_plots(
+  sp.mmr.sbs, sp.mmr.dbs, sp.mmr.id, sp.ner.pct, sp.hr.pct, sp.ber.pct,
+  sp.total.sbs, sp.total.dbs, sp.total.id, ncol = 3
+)
+scatter_plot_pct
+
+ggsave('Results/3.DDR/scatter_boxplot.TMB_vs_DDRsigExposure.pct.pdf',
+       plot = scatter_plot_pct, w = 9, h = 9, units = 'in')
+
+tbl_pval_expPct = scatter_wilcox_table(df_scatter, scatter_panels_pct, analysis_type = 'exp_pct') %>%
+  format_scatter_pval_table()
+knitr::kable(tbl_pval_expPct, digits = 4, caption = 'Wilcoxon test: signature exposure (pct) scatter panels (Mutated vs Unmutated)')
+write_tsv(tbl_pval_expPct, 'Results/3.DDR/scatter_boxplot.wilcox_expPct.tsv')
+```
+
+
+### Scatter: Mut/Mb (log10 scale)
+
+```{r scatter mutMb log10, cache=FALSE}
+scatter_panels_log10 = map(scatter_panels_mutMb, function(p) {
+  p$require_x_pos = TRUE
+  p
+})
+
+sp.mmr.sbs.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'MMR_SBS_sig_exp', xlab = 'MMR SBS signature exposure (Mut/Mb)',
+  x_pathway = 'MMR', require_x_pos = TRUE, marginal = TRUE,
+  log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.mmr.dbs.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'MMR_DBS_sig_exp', xlab = 'MMR DBS signature exposure (Mut/Mb)',
+  x_pathway = 'MMR', require_x_pos = TRUE, marginal = TRUE,
+  log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.mmr.id.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'MMR_ID_sig_exp', xlab = 'MMR ID signature exposure (Mut/Mb)',
+  x_pathway = 'MMR', require_x_pos = TRUE, marginal = TRUE,
+  log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.ner.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'NER_SBS_sig_exp', xlab = 'NER SBS signature exposure (Mut/Mb)',
+  x_pathway = 'NER', require_x_pos = TRUE, marginal = TRUE,
+  log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.hr.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'HR_SBS_sig_exp', xlab = 'HR SBS signature exposure (Mut/Mb)',
+  x_pathway = 'HR', require_x_pos = TRUE, marginal = TRUE,
+  log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.ber.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'BER_SBS_sig_exp', xlab = 'BER SBS signature exposure (Mut/Mb)',
+  x_pathway = 'BER', require_x_pos = TRUE, marginal = TRUE,
+  log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.total.sbs.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'DDR_SBS_sig_exp', xlab = 'DDR SBS signature exposure (Mut/Mb)',
+  require_x_pos = TRUE, log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.total.dbs.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'DDR_DBS_sig_exp', xlab = 'DDR DBS signature exposure (Mut/Mb)',
+  require_x_pos = TRUE, log10_scale = TRUE, base_font_size = base_font_size
+)
+sp.total.id.log = scatter_ddr_tmb(
+  df_scatter, xshow = 'DDR_ID_sig_exp', xlab = 'DDR ID signature exposure (Mut/Mb)',
+  require_x_pos = TRUE, log10_scale = TRUE, base_font_size = base_font_size
+)
+
+scatter_plot_log10 = wrap_plots(
+  sp.mmr.sbs.log, sp.mmr.dbs.log, sp.mmr.id.log,
+  sp.ner.log, sp.hr.log, sp.ber.log,
+  sp.total.sbs.log, sp.total.dbs.log, sp.total.id.log,
+  ncol = 3
+)
+scatter_plot_log10
+
+ggsave('Results/3.DDR/scatter_boxplot.MutMb.log10.pdf',
+       plot = scatter_plot_log10, w = 9, h = 9, units = 'in')
+
+tbl_pval_log10 = scatter_wilcox_table(
+  df_scatter, scatter_panels_log10, analysis_type = 'mut_Mb'
+) %>% format_scatter_pval_table()
+knitr::kable(tbl_pval_log10, digits = 4, caption = 'Wilcoxon test: Mut/Mb log10 scatter panels (Mutated vs Unmutated)')
+write_tsv(tbl_pval_log10, 'Results/3.DDR/scatter_boxplot.wilcox_MutMb.log10.tsv')
+```
+
+
+## Export: sample DDR annotation
+
+```{r export sample DDR annotation, cache=FALSE}
+tbl_sample_ddr = df_scatter %>%
+  transmute(
+    Sample,
+    DDR_pathways = if_else(
+      pathways == '',
+      NA_character_,
+      str_replace_all(pathways, '\\+', '; ')
+    ),
+    label = as.character(DDR_pathway_label)
+  ) %>%
+  arrange(Sample)
+
+write_tsv(tbl_sample_ddr, 'Results/3.DDR/sample_DDR.annotation.tsv')
+knitr::kable(tbl_sample_ddr, caption = 'Sample DDR pathway mutation annotation')
+```

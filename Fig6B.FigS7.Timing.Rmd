@@ -1,0 +1,361 @@
+---
+title: "TimingSignature_denovo"
+output: html_document
+date: "2026-09-11"
+---
+
+Aim:  To assess the timing of identified mutational signatures, aiming to deeply understand the tumor development.
+
+```{r setup}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=TRUE)
+
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+## R Markdown
+
+This is an R Markdown document to analysis and timing of B cell tumors' signature.
+
+
+## set variables
+```{r env}
+source('_Script/Functions_for_mutsig.R')
+outdir = 'Results/6.Timing/'
+dir.create(outdir)
+
+plot_file = 'plot.timing.pptx'
+
+# pip install SigProfilerAssignment  # Bash
+library(reticulate)
+use_python('/Users/hui.wan/miniconda/bin/python')
+py_config()
+library(SigProfilerAssignmentR)
+getwd()
+```
+
+
+## Functions
+```{r}
+# mycosin <- function(df_feature, ref) {
+#   cosine(ref %>% left_join(df_feature, by = 'MutationsType') %>% 
+#            select(-MutationsType) %>% as.matrix()   )  %>%  
+#     as.data.frame() %>% 
+#   select(starts_with('SBS96')) %>% 
+#   rownames_to_column('Signature') %>% 
+#   filter(!grepl('^SBS96[A-Z]', Signature ))
+# }
+```
+
+
+#DLBCL hg38  ----------
+Anlaysis of Early/Late clonal and subclonal mutations were from Mingyu using hg38, files were stored at Uppmax: 
+
+```{r variables}
+disease = 'DLBCL'
+disease = 'MCL'
+disease = 'FL'
+disease = 'All'
+
+clone = 'early_clonal'
+clone = 'late_clonal'
+clone = 'subclonal'
+clone = 'clonal'
+```
+
+
+## early clonal 
+
+```{r early - fitting to our de novo }
+library(ggpubr)
+# col.sbs = structure(c(paletteer::paletteer_d("dichromat::GreentoMagenta_16"), 'red','blue', 'green'),
+                    # names = c(str_c('Sig S', seq(1,13)), 'Sig K1', 'Sig K2', 'Sig K_APOBEC'))
+
+
+# SBS -----
+cosmic_fit(samples = paste0('1_Signature/timing/', disease, '/', clone, '/MatrixGenerator/output/SBS/',clone, '.signature.input.txt.SBS96.all'),  #DLBCL
+# cosmic_fit(samples = paste0('1_Signature/timing/', disease, '/', clone, '/output/SBS/',clone, '.SBS96.all'),
+           output = paste0('1_Signature/timing/', disease, '/', clone, '/Fitting_to_denovo'), 
+           input_type='matrix', 
+           context_type="96", collapse_to_SBS96=TRUE, 
+           # cosmic_version=3.3, 
+           signature_database= '_Ref/ourSBS.tsv' , # custom sig.ref, rows are mutation types (order by alpha) and columns are signature IDs
+           exome=FALSE,
+              genome_build="GRCh38", 
+              exclude_signature_subgroups=NULL, export_probabilities=TRUE,
+              export_probabilities_per_mutation=FALSE, make_plots=TRUE,
+              sample_reconstruction_plots=FALSE, verbose=FALSE)
+# DBS ------
+cosmic_fit(samples = paste0('1_Signature/timing/', disease, '/', clone, '/MatrixGenerator/output/DBS/',clone, '.signature.input.txt.DBS78.all'), 
+# cosmic_fit(samples = paste0('1_Signature/timing/', disease, '/', clone, '/output/DBS/',clone, '.DBS78.all'), 
+           output = paste0('1_Signature/timing/', disease, '/', clone, '/Fitting_to_denovo_DBS'), 
+           input_type='matrix', 
+           context_type="78", collapse_to_SBS96=FALSE, 
+           # cosmic_version=3.3, 
+           signature_database= '_Ref/ourDBS.tsv' , # custom sig.ref, rows are mutation types (order by alpha) and columns are signature IDs
+           exome=FALSE,
+              genome_build="GRCh38", 
+              exclude_signature_subgroups=NULL, export_probabilities=TRUE,
+              export_probabilities_per_mutation=FALSE, make_plots=TRUE,
+              sample_reconstruction_plots=FALSE, verbose=FALSE)
+
+# ID ----
+# cosmic_fit(samples = paste0('1_Signature/timing/', disease, '/', clone, '/MatrixGenerator/output/ID/',clone, '.signature.input.txt.ID83.all'), # only DL
+cosmic_fit(samples = paste0('1_Signature/timing/', disease, '/', clone, '/output/ID/',clone, '.ID83.all'), 
+           output = paste0('1_Signature/timing/', disease, '/', clone, '/Fitting_to_denovo_ID'), 
+           input_type='matrix', 
+           context_type="83", collapse_to_SBS96=FALSE, 
+           # cosmic_version=3.3, 
+           signature_database= '_Ref/ourIDS.tsv' , # custom sig.ref, rows are mutation types (order by alpha) and columns are signature IDs
+           exome=FALSE,
+              genome_build="GRCh38", 
+              exclude_signature_subgroups=NULL, export_probabilities=TRUE,
+              export_probabilities_per_mutation=FALSE, make_plots=TRUE,
+              sample_reconstruction_plots=FALSE, verbose=FALSE)
+
+```
+
+
+
+```{r}
+n_sample = 10
+
+disease = 'All'
+
+sig = 'SBS'
+sig = 'DBS'
+sig = 'ID'
+
+fit_dir = ifelse(sig == 'SBS', 'Fitting_to_denovo', paste0('Fitting_to_denovo_',sig))
+
+```
+
+### choose early/late or subclone/clonal
+
+```{r early/late}
+
+# read early 
+gdf_sig_early_sbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'early_clonal/', 'Fitting_to_denovo', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_early_dbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'early_clonal/', 'Fitting_to_denovo_DBS', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_early_id = read_tsv(paste0('1_Signature/timing/',disease, '/', 'early_clonal/', 'Fitting_to_denovo_ID', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_early = full_join(gdf_sig_early_sbs, gdf_sig_early_dbs) %>% full_join(gdf_sig_early_id) %>% 
+  gather(Signature, N_mut, -Sample) %>% 
+  group_by(Sample) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+ # read late
+gdf_sig_late_sbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'late_clonal/', 'Fitting_to_denovo', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_late_dbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'late_clonal/', 'Fitting_to_denovo_DBS', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_late_id = read_tsv(paste0('1_Signature/timing/',disease, '/', 'late_clonal/', 'Fitting_to_denovo_ID', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_late = full_join(gdf_sig_late_sbs, gdf_sig_late_dbs) %>% full_join(gdf_sig_late_id) %>% 
+  gather(Signature, N_mut, -Sample) %>% group_by(Sample) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+# merge 
+dfplot = gdf_sig_early %>% rename(N_mut_early = N_mut, N_mut_pct_early = N_mut_pct) %>% 
+  full_join(gdf_sig_late %>% rename(N_mut_late = N_mut, N_mut_pct_late = N_mut_pct))  %>%
+  replace_na(list(N_mut_pct_late = 0, N_mut_early = 0, N_mut_early= 0,N_mut_late = 0 )) %>% 
+  mutate(fold.change =  (N_mut_late+1)/(N_mut_early+1) , log2FC = log2(fold.change)) 
+
+# filter out signature in less than 10 samples
+stat.sample = dfplot %>% filter(Sample %in% phe$Sample) %>% group_by(Signature) %>% filter(N_mut_early  > 0 | N_mut_late >0 ) %>% summarise(N_sample = n_distinct(Sample)) 
+
+dfplot.f =  dfplot %>% filter(Sample %in% phe$Sample) %>% 
+  filter(N_mut_early  > 0 | N_mut_late > 0 ) %>% 
+  filter(Signature %in% stat.sample$Signature[stat.sample$N_sample >= n_sample] ) %>% 
+  # filter(!Signature %in% c('Sig K1', 'Sig K2', 'Sig K_APOBEC')) %>% 
+  left_join(stat.sample) %>% 
+  mutate(sig = str_c(str_remove(Signature, 'Sig '), ' (n=', N_sample, ')'))
+
+me.ratio = dfplot.f %>% group_by(sig) %>% summarise(median = median(log2FC)) %>% arrange(median)
+
+dfplot.f = dfplot.f %>% mutate(sig = factor(sig, levels = me.ratio$sig)) %>% 
+  left_join(phe %>% select(Sample, Disease, Subtype)) %>% 
+  filter(Subtype %in% select_subtype)
+
+analysis_plot = 'Early clonal vs. late clonal'
+```
+
+
+
+```{r clonal/subclonal}
+
+# read clonal 
+gdf_sig_clonal_sbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'clonal/', 'Fitting_to_denovo', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_clonal_dbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'clonal/', 'Fitting_to_denovo_DBS', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_clonal_id = read_tsv(paste0('1_Signature/timing/',disease, '/', 'clonal/', 'Fitting_to_denovo_ID', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_clonal= full_join(gdf_sig_clonal_sbs, gdf_sig_clonal_dbs) %>% full_join(gdf_sig_clonal_id) %>% 
+  gather(Signature, N_mut, -Sample) %>% group_by(Sample) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+ # read subclonal
+gdf_sig_subclonal_sbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'subclonal/', 'Fitting_to_denovo', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_subclonal_dbs = read_tsv(paste0('1_Signature/timing/',disease, '/', 'subclonal/', 'Fitting_to_denovo_DBS', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_subclonal_id = read_tsv(paste0('1_Signature/timing/',disease, '/', 'subclonal/', 'Fitting_to_denovo_ID', '/Assignment_Solution/Activities/Assignment_Solution_Activities.txt')) %>% rename(Sample = Samples)
+
+gdf_sig_subclonal = full_join(gdf_sig_subclonal_sbs, gdf_sig_subclonal_dbs) %>% full_join(gdf_sig_subclonal_id) %>% 
+  gather(Signature, N_mut, -Sample) %>% group_by(Sample) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+# merge 
+dfplot = gdf_sig_clonal %>% rename(N_mut_clonal = N_mut, N_mut_pct_clonal = N_mut_pct) %>% 
+  full_join(gdf_sig_early %>% rename(N_mut_early = N_mut, N_mut_pct_early = N_mut_pct), by = c('Sample', 'Signature')) %>% 
+  full_join(gdf_sig_late %>% rename(N_mut_late = N_mut, N_mut_pct_late = N_mut_pct)) 
+
+dfplot[is.na(dfplot)] = 0
+
+dfplot = dfplot %>% 
+  mutate(N_mut_clonal = N_mut_clonal+N_mut_early + N_mut_late, N_mut_pct_clonal = N_mut_pct_clonal + N_mut_pct_early + N_mut_pct_late) %>% 
+  full_join(gdf_sig_subclonal %>% rename(N_mut_subclonal = N_mut, N_mut_pct_subclonal = N_mut_pct))  %>%
+  replace_na(list(N_mut_pct_subclonal = 0, N_mut_clonal = 0, N_mut_clonal= 0,N_mut_subclonal = 0 )) %>% 
+  mutate(fold.change =  (N_mut_subclonal+1)/(N_mut_clonal+1) , log2FC = log2(fold.change)) 
+
+# filter out signature in less than 10 samples
+stat.sample = dfplot %>% filter(Sample %in% phe$Sample) %>% group_by(Signature) %>% filter(N_mut_subclonal  > 0 | N_mut_clonal >0 ) %>% summarise(N_sample = n_distinct(Sample)) 
+
+dfplot.f =  dfplot %>% filter(Sample %in% phe$Sample) %>% 
+  filter(N_mut_clonal  > 0 | N_mut_subclonal > 0 ) %>% 
+  filter(Signature %in% stat.sample$Signature[stat.sample$N_sample >= n_sample] ) %>% 
+  # filter(!Signature %in% c('Sig K1', 'Sig K2', 'Sig K_APOBEC')) %>% 
+  left_join(stat.sample) %>% 
+  mutate(sig = str_c(str_remove(Signature, 'Sig '), ' (n=', N_sample, ')'))
+
+me.ratio = dfplot.f %>% group_by(sig,Signature) %>% summarise(median = median(log2FC)) %>% arrange(median)
+
+dfplot.f = dfplot.f %>% mutate(sig = factor(sig, levels = me.ratio$sig), Signature = factor(Signature, levels = me.ratio$Signature)) %>% 
+  left_join(phe %>% select(Sample, Disease, Subtype)) %>% 
+  filter(Subtype %in% select_subtype)
+
+
+analysis_plot = 'clonal vs. subclonal'
+```
+
+
+# choose then run
+```{r subtype test}
+# whether subtype distribution are sig. diff. in each signature
+kw_result <- dfplot.f %>% group_by(Signature,sig) %>% kruskal_test(log2FC ~ Subtype) %>% add_significance()
+
+write_tsv(kw_result, paste0('1_Signature/timing/', analysis_plot,'.kruskal_test.xls'))
+
+# if there is a sig. diff, check which subtypes are diff.
+
+dunn_results <- dfplot.f %>% group_by(Signature, sig) %>% dunn_test(log2FC ~ Subtype)
+write_tsv(dunn_results, paste0('1_Signature/timing/', analysis_plot,'.dunn_test.xls'))
+
+
+
+```
+
+
+
+# all 
+```{r plot all }
+col_our_subtype = structure(c( "#1F78B4" , "#33A02C","#E31A1C"  , "#6A3D9A" ), names = c('FL','cMCL','ABC-DLBCL','GCB-DLBCL'))
+
+p = ggplot(dfplot.f) +
+    aes(x = sig, y = log2FC) +
+    geom_quasirandom(aes(col = Subtype), size=1) +
+    geom_boxplot(alpha =0, outlier.shape = NA) +
+     geom_hline(yintercept = 0, linetype = "dashed") + 
+    # scale_fill_manual(values = c(col.sbs, col.dbs, col.id))+
+    scale_color_manual(values = col_our_subtype) +
+    # scale_y_continuous(limits = c(0, 2+0.1)) + 
+    theme_bw(base_size = base_font_size) +
+    labs(
+         x = '',
+         y = 'log2(Fold change)') +
+    theme(plot.title = element_text(size = 16, face = 'bold'),
+          plot.subtitle = element_text(size = 14),
+          axis.title = element_text(size = 14),
+          axis.text = element_text(size = 14),
+          axis.text.x = element_text(angle = 30, hjust=1),
+          strip.background = element_blank(),
+          strip.text = element_text(size = 14, face = 'bold'),
+          panel.grid.major = element_blank(),  
+          legend.position = "top",
+          panel.grid.minor = element_blank()
+          ) +
+  stat_pvalue_manual(kw_result %>% mutate(group1 = sig, group2= sig), 
+                     x = 'sig', y.position = 15, label = 'p.signif', hide.ns = T)
+
+if(analysis_plot == 'Early clonal vs. late clonal'){
+    p +
+        geom_text(aes(label='Early clonal', x = -Inf, y=-Inf),
+              check_overlap = TRUE, hjust = -0.2, vjust = -1.5,
+              size = 5, fontface = 'bold') +
+        geom_text(aes(label='Late clonal', x = -Inf, y=Inf),
+                  check_overlap = TRUE, hjust = -0.2, vjust = 2.2,
+                  size = 5, fontface = 'bold')
+}
+if(analysis_plot == 'clonal vs. subclonal'){
+    p+
+        geom_text(aes(label='Clonal', x = -Inf, y=-Inf),
+              check_overlap = TRUE, hjust = -0.2, vjust = -1.5,
+              size = 5, fontface = 'bold') +
+        geom_text(aes(label='Subclonal', x = -Inf, y=Inf),
+              check_overlap = TRUE, hjust = -0.2, vjust = 2.2,
+              size = 5, fontface = 'bold')
+}
+
+
+eoffice::topptx(last_plot(), filename = paste0(outdir, plot_file), w = 7, h = 4, append = T, title = paste(disease, analysis_plot ))
+
+
+
+```
+
+
+
+## Supply Fig. barplot
+```{r barplot subtypes - panel }
+col_our_subtype = structure(c( "#1F78B4" , "#33A02C","#E31A1C"  , "#6A3D9A" ), names = c('FL','cMCL','ABC-DLBCL','GCB-DLBCL'))
+
+# # median+IQR
+sum_df <- dfplot.f %>%
+  group_by(Subtype, sig, Signature) %>%
+  summarise(
+    median = median(log2FC, na.rm = TRUE),
+    q1 = quantile(log2FC, 0.25, na.rm = TRUE),
+    q3 = quantile(log2FC, 0.75, na.rm = TRUE),
+    N_sample = n(),
+    .groups = "drop"
+  )
+
+# ggbarplot(
+#   sum_df %>% filter(N_sample >= 5), x = "Signature", y = "median",
+#   facet.by = 'Subtype', ncol = 1, 
+#   fill = 'Signature', palette = c(col.sbs, col.dbs, col.id) ) +
+#   geom_errorbar(  aes(x = Signature, ymin = q1, ymax = q3),  width = 0.2  ) +
+#   labs(y = "Median log2FC with IQR", x = analysis_plot) +
+#   geom_hline(yintercept = 0, color = "grey40") +
+#   theme_pubclean()  + 
+#   rremove('legend')
+
+# mean+se
+
+ggbarplot(
+  dfplot.f %>% left_join(sum_df %>% select(Signature, Subtype, N_sample) %>% filter(N_sample >= 5)) ,
+  x = "Signature", y = "log2FC", add = 'mean_se', x.text.angle = 90,
+  facet.by = 'Subtype', ncol = 1, 
+  fill = 'Signature', palette = c(col.sbs, col.dbs, col.id) ) +
+  labs(y = "Mean log2FC with SEM", x = analysis_plot) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  theme_pubclean()  + 
+  rremove('legend')
+
+
+
+eoffice::topptx(last_plot(), filename = paste0(outdir, plot_file), w = 6, h = 5, append = T, title = paste(disease, analysis_plot ))
+
+
+
+```
+
+

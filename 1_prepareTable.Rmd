@@ -1,0 +1,172 @@
+---
+title: "Prepare signature table"
+author: "hui.wan"
+date: "2026-08-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=TRUE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+```
+
+# Introduction
+To prepare sample-signature table from old 929 samples and new 331 samples, include: 
+- sample clinic data
+- DDR mutations
+- Signature composition
+- Katageis (keep 929 resuls, owing to new BL and FL lack of WGS mutations, only SBS96 DBS78 ID83 matrix from Morin, and exonic mutations from the papers)
+
+Note:  The clinic and mutations for signature extractor were run in "~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis_2023/" 
+The important scripts for clinic and mutation data collection are copied in _Scripts/Data_collection/*.R
+
+
+## 1. Sample clinic data
+Information are collect from source paper/data
+
+```{r read clinic data}
+phe.n929 = read_tsv('0.data/Sample_information_n929.xls')
+phe.n331 = read_tsv('0.data/sample_info.n331.tsv')
+
+phe = bind_rows(phe.n929, phe.n331)
+```
+
+## 2. DDR mutations 
+```{r DDR muts}
+genelist.DNArepair =read_tsv('_ref/DDRgenelist.usedinPaper.tsv') %>%  
+  mutate(Pathway = if_else(grepl('^DDR', Pathway), 'DDR', Pathway)) %>%  # DDR is the upstream of repair pathways, so we keep genes in DDRs if they also attend the other repair pathway
+  cSplit('Pathway', '/', 'long') 
+table(genelist.DNArepair$Pathway)
+
+annot_all = read_tsv('1_Signature/Sample_1260/Mutations/ALl_n1260.multianno.txt.gz')
+
+Func.refGene.select = c("exonic" , "splicing", "ncRNA_exonic" , "exonic;splicing","ncRNA_exonic;splicing", "UTR3" , "UTR5", "UTR5;UTR3")
+
+# nosilent_type = c('nonsynonymous SNV', 'splicing', 'stopgain', 'stoploss', 'frameshift deletion', 'frameshift insertion', 'nonframeshift deletion', 'nonframeshift insertion')
+
+df_annot_all = annot_all %>%   rename(Sample =  Otherinfo1) %>% 
+  filter(Chr %in% str_c('chr', c(1:22,'X', 'Y')),
+         Func.refGene %in% Func.refGene.select, 
+         !ExonicFunc.ensGene %in% c('synonymous SNV', 'unknown')) 
+
+df_annot = df_annot_all %>% 
+  select(Chr:AAChange.refGene, Gene = Gene.refGene, Sample) %>% 
+  cSplit('Gene',';', 'long') %>% 
+  mutate(Gene.AAchange = str_c(Gene, ':',str_extract(AAChange.refGene, "p\\.[^,]+$") )) %>% 
+  inner_join(genelist.DNArepair) %>% ## filter gene %in% DDR gene list
+  group_by(Sample,  Pathway) %>% 
+  summarise(Genes = str_c(unique(Gene.AAchange), collapse = ';')) %>% 
+  spread(Pathway , Genes)
+
+write_tsv(df_annot , '0.data/Sample_n1260.DNArepair.tsv', na = '')
+
+# N_nonsilent_mutations
+stat_nonsilent = df_annot_all %>% filter(Func.refGene %in% c("exonic" , "splicing",  "exonic;splicing")) %>% 
+  group_by(Sample) %>% summarise(N_nonsilent_mutations = n())
+
+```
+
+
+
+```{r IGHV}
+# how many somatic SNVs in IGHV regions
+df_ighv = read_tsv('1_Signature/Sample_1260/Mutations/All_n979.wgs.txt.gz') %>% 
+  #filter(chrom  == 'chr14', pos_start > 106411066, pos_start < 107283226) %>% 
+  filter(chrom  == 'chr14', pos_start > 106405840, pos_start < 107288051) %>% # check the IGHV position in Ig_segment.hg19.txt
+  filter(mut_type != 'INDEL' ) %>% 
+  #cSplict('ref',sep = '', direction = 'long') %>% 
+  group_by(Sample) %>% summarise(N_mutation_IGHV = sum(mut_type == 'SNV') + 2*sum(mut_type == 'DINUC') )
+write_tsv(df_ighv, '0.data/N_mutations_IGHV.tsv')
+
+```
+
+
+## 3. Signature Exposure
+```{r signature}
+#SBS
+K=13
+sbs_1260.exp = read_tsv(paste0('1_Signature/Sample_1260/Signatures/SBS96/All_Solutions/SBS96_',K,'_Signatures/Activities/SBS96_S', K, '_NMF_Activities.txt')) %>% rename(Sample = Samples )
+names(sbs_1260.exp) = c('Sample', str_c('Sig S',1:K ))
+sbs_1260.exp.pct = num2pct(sbs_1260.exp)
+
+#DBS
+dbs_1260.exp = read_tsv('1_Signature/Sample_1260/Signatures/DBS78//All_Solutions/DBS78_4_Signatures/Activities/DBS78_S4_NMF_Activities.txt') %>% rename(Sample = Samples )
+names(dbs_1260.exp) = c('Sample', str_c('Sig D',1:4 ))
+dbs_1260.exp.pct = num2pct(dbs_1260.exp)
+
+#ID
+# K=4
+# id_1260.exp = read_tsv(paste0('1_Signature/Sample_1260/Signatures//ID83/All_Solutions/ID83_', K, '_Signatures/Activities/ID83_S',K, '_NMF_Activities.txt') ) %>% rename(Sample = Samples )
+K=3
+id_1260.exp = read_tsv(paste0('1_Signature/Sample_1260/Signatures_ID_n979//ID83/All_Solutions/ID83_', K, '_Signatures/Activities/ID83_S',K, '_NMF_Activities.txt') ) %>% rename(Sample = Samples )
+names(id_1260.exp) = c('Sample', str_c('Sig ID',1:K ))
+id_1260.exp.pct = num2pct(id_1260.exp)
+
+# Combine
+comb.exp = sbs_1260.exp %>% left_join(dbs_1260.exp) %>% left_join(id_1260.exp)
+comb.exp.pct = as.data.frame(sbs_1260.exp.pct)  %>% rownames_to_column('Sample') %>% 
+  left_join(as.data.frame(dbs_1260.exp.pct) %>% rownames_to_column('Sample')) %>% 
+  left_join(as.data.frame(id_1260.exp.pct) %>% rownames_to_column('Sample') )
+write_tsv(comb.exp.pct, '0.data/Signature_exposure.pct.tsv')
+
+```
+
+
+## 4.Combine to one table
+```{r combine as final Table}
+df_sum = phe %>% # clinic info
+  left_join(df_annot) %>%   # DDR mutations
+  left_join(df_ighv) %>%  # IGHV mutations
+  left_join(comb.exp) %>%  # Signature mutation number
+  mutate(SBS = rowSums(select(., `Sig S1`:`Sig S13`), na.rm = TRUE),
+         DINUC = rowSums(select(., `Sig D1`:`Sig D4`), na.rm = TRUE),
+         INDEL = rowSums(select(., `Sig ID1`:`Sig ID3`), na.rm = TRUE),
+         Total_mutations = SBS + DINUC+ INDEL) %>% 
+  left_join(stat_nonsilent) # N_nonsilent mutations
+write_tsv(df_sum, '0.data/Sample_information.xls', na = '')
+```
+
+# sample summary
+```{r sample sum}
+sum.disease = phe %>% group_by(Disease) %>% summarise(n_sample = n_distinct(Sample))
+sum.subtype = phe %>% group_by(Subtype) %>% summarise(n_sample = n_distinct(Sample))
+sum.subtype_source = phe %>% group_by(Subtype, Source) %>% summarise(n_sample = n_distinct(Sample)) %>% spread(Source, n_sample, fill = 0)
+
+```
+
+## 5. 
+```{r save Signature}
+#SBS -----
+K=13
+sbs_1260 = read_tsv(paste0('1_Signature/Sample_1260/Signatures/SBS96/All_Solutions/SBS96_', K, '_Signatures/Signatures/SBS96_S', K,'_Signatures.txt')) %>%
+  rename(MutationsType = MutationType) 
+names(sbs_1260) = c('MutationsType', str_c('Sig S',1:K ))
+write_tsv(sbs_1260, '_ref/ourSBS-noKatageis.tsv')
+
+# DBS ---
+dbs_1260 = read_tsv('1_Signature/Sample_1260/Signatures/DBS78//All_Solutions/DBS78_4_Signatures/Signatures/DBS78_S4_Signatures.txt') %>% 
+  rename(MutationsType = MutationType)
+names(dbs_1260) = c('MutationsType', str_c('Sig D',1:4 ))
+write_tsv(dbs_1260, '_ref/ourDBS.tsv')
+
+# ID ------
+# K=4
+# id_1260 = read_tsv(paste0('1_Signature/Sample_1260/Signatures/ID83/All_Solutions/ID83_', K, '_Signatures/Signatures/ID83_S', K, '_Signatures.txt')) %>% 
+#   rename(MutationsType = MutationType)
+# names(id_1260) = c('MutationsType', str_c('Sig ID',1:4 ))
+# write_tsv(id_1260, '_ref/ourIDS.tsv')
+
+K=3
+id_1260 = read_tsv(paste0('1_Signature/Sample_1260/Signatures_ID_n979/ID83/All_Solutions/ID83_', K, '_Signatures/Signatures/ID83_S', K, '_Signatures.txt')) %>% 
+  rename(MutationsType = MutationType)
+names(id_1260) = c('MutationsType', str_c('Sig ID',1:K ))
+write_tsv(id_1260, '_ref/ourIDS.tsv')
+
+
+```
+

@@ -1,0 +1,79 @@
+--
+title: "Figure 7B: IEI fitting"
+author: "hui.wan"
+date: "2026-08-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=TRUE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+mydir = 'Results/7.IEI_Fitting/'
+dir.create(mydir)
+plot_file = 'plot.signature.pptx'
+
+```
+
+
+# Introduction
+To plot figure 7D: Fitting of IEI-lymphoma patient
+
+## Fitting 
+Fitting using LymphMutSig online plattform
+input: IEI-lymphoma somatic mutations
+output: 
+
+
+## plot
+```{r read fitting}
+df_IEI_sbs = read_tsv('Results/7.IEI_Fitting/Assignment_Solution_Activities_SBS.txt')
+df_IEI_dbs = read_tsv('Results/7.IEI_Fitting/Assignment_Solution_Activities_DBS.txt')
+df_IEI_ids  = read_tsv('Results/7.IEI_Fitting/Assignment_Solution_Activities_ID.txt')
+
+
+gdf_sbs = df_IEI_sbs %>% 
+  gather(Signature, N_mut, -Samples) %>% 
+  group_by(Samples) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+gdf_dbs = df_IEI_dbs %>% 
+  gather(Signature, N_mut, -Samples) %>% 
+  group_by(Samples) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+gdf_ids = df_IEI_ids %>% 
+  gather(Signature, N_mut, -Samples) %>% 
+  group_by(Samples) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+# calculate 100% seperated by MUT type
+gdf_sig =  gdf_sbs %>% bind_rows(gdf_dbs) %>% bind_rows(gdf_ids)                            
+
+#calculate 100% using all Muts
+gdf_sig = df_IEI_sbs %>% left_join(df_IEI_dbs) %>% left_join(df_IEI_ids) %>% 
+  gather(Signature, N_mut, -Samples) %>% 
+  group_by(Samples) %>% mutate(N_mut_pct = N_mut/sum(N_mut) *100) %>% ungroup() 
+
+write_tsv(gdf_sig, paste0(mydir, 'fitting_IEI.tsv'))
+```
+
+
+```{r barplot}
+gdf_sig = read_tsv('Results/7.IEI_Fitting//fitting_IEI.tsv') 
+sig.annot =  read_tsv("0.data/Signature.Stability_Attribution.Annot.xls")  %>% 
+  mutate(sig_labels = paste0(Signature, " (", sig.annot$Label, ")"),  Signature)
+
+ggbarplot(gdf_sig %>% mutate(Signature = if_else(Signature == 'Sig K_APOBEC', 'Sig Kapobec', Signature)) %>% 
+            left_join(sig.annot %>% mutate(Signature = str_c('Sig ', Signature)) ), 
+          x= 'sig_labels', y = 'N_mut_pct', fill = 'Signature', facet.by = 'Samples', nrow = 1, 
+          order = rev(sig.annot$sig_labels),
+            palette = c(col.sbs,col.dbs, col.id)) + coord_flip() +   rremove('legend')
+eoffice::topptx(last_plot(), filename = paste0(mydir, plot_file), w = 6, h = 5 ,append = T, title = 'IEI fitting Signature' )
+
+
+```
+
+
+

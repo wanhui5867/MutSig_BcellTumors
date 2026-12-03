@@ -1,0 +1,250 @@
+---
+title: "DDR mutations and signature"
+author: "hui.wan"
+date: "2026-09-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = F, message = F, tidy=TRUE, cache=FALSE)
+knitr::opts_knit$set(root.dir = '~/OneDrive - Karolinska Institutet/Documents/Project/Kataegis1260_2026//')
+```
+
+
+```{r load env}
+source('_Script/Functions_for_mutsig.R')
+outdir = 'Results/5.Cocurrence/'
+dir.create(outdir)
+```
+
+# Introduction
+For Figure 5 about signature cocurrence and cluster:
+- A: heatmap of co-currence
+- B: HEatmap of cluster
+- C: Barplot of cluster
+
+
+```{r read data}
+df_sum = read_tsv('0.data/Sample_information.xls') %>% 
+  mutate(DINUC = if_else(is.na(DINUC), 0, DINUC),
+         INDEL = if_else(is.na(INDEL), 0, INDEL),
+         N_kataegis = if_else(is.na(N_kataegis), 0 , N_kataegis)) %>% 
+  mutate(Subtype = factor(Subtype, levels = order_subtype)) %>% 
+  arrange(match(Disease, order_disease), match(Subtype, order_subtype))
+
+df_sum_f = df_sum %>% filter(Subtype %in% select_subtype)
+names(df_sum_f) = str_remove(names(df_sum_f), 'Sig ')
+
+sig.annot =  read_tsv("0.data/Signature.Stability_Attribution.Annot.xls")  %>% 
+  mutate(sig_label = str_c(Signature, " (", Label, ")"))
+
+```
+
+
+## Cocurrence heatmap (Fig5A)
+ 
+correlation between different types of signatures
+```{r}
+library(rstatix)
+
+names(df_sum) = str_remove(names(df_sum), 'Sig ')
+
+mat.cor.sig = df_sum %>% select(S1:S13, D1:D4, ID1:ID3, K1 = N_kataegis_K1, K2 = N_kataegis_K2, Kapobec =  N_kataegis_APOBEC)
+mat.cor.sig[is.na(mat.cor.sig)] = 0
+
+cor.mat = rstatix::cor_mat(mat.cor.sig, method = 'pearson')
+cor.p.result = rstatix::cor_pmat(mat.cor.sig, method = 'pearson', conf.level = 0.95)
+cor.result = cor.mat %>% cor_gather()
+write_tsv(cor.result, paste0(outdir, 'PearsonCorrelation.Signatures.xls'))
+
+# plot
+colnames(cor.mat) = c('rowname', sig.annot$sig_label)
+
+
+
+pdf(file= paste0(outdir, 'PearsonCorrelation.Signatures.color.pdf'), w = 8, h = 8)
+cor.mat %>%
+  cor_reorder() %>%
+  pull_lower_triangle() %>%
+  # cor_plot(label = F)
+  cor_plot(label = F, insignificant = 'blank',
+           palette = get_palette(c("white","white","white","white","white",'pink', 'orange',"red", "purple", "black"), 10) 
+                       # palette = c(c("white","white","white","white","white"), brewer.pal(n = 5, name = 'Reds'))
+
+           )
+dev.off()
+
+
+
+```
+
+
+
+## Clustering (Fig 5B and 5C)
+
+# Method 1: pct by total mutation
+
+```{r scale functions}
+
+scale_to_median_iqr <- function(x) {
+  med <- median(x, na.rm = TRUE)
+  iqr_val <- IQR(x, na.rm = TRUE)
+  # Normalize by IQR, scaled so that ~75% of data stays within [-1, 1]
+  # 1.349 is approx for normal distribution (IQR / 1.349 ~= SD)
+  scaled_x <- (x - med) / (iqr_val / 1.349) 
+  return(scaled_x)
+}
+
+
+strict_scale_to_median <- function(x, range = 1) {
+  med <- median(x, na.rm = TRUE)
+  # Use MAD for robust scaling factor
+  mad_val <- mad(x, na.rm = TRUE) 
+  
+  # Scale: (x - median) / (MAD * constant)
+  # The constant 1.4826 makes MAD ~ SD for normal data
+  scaled_x <- (x - med) / (mad_val * 1.4826) 
+  
+  # Clip values to be strictly within [-range, range]
+  scaled_x[scaled_x > range] <- range
+  scaled_x[scaled_x < -range] <- -range
+  return(scaled_x)
+}
+
+
+scale_range_0_1 <- function(x) {
+  scaled_x <- (x - min(x, na.rm = TRUE))/(max(x, na.rm =T) - min(x, na.rm = T))
+  return(scaled_x)
+}
+
+```
+
+
+```{r df_norm}
+# all mutation number / total mutations
+pf= df_sum_f %>% select(Sample, S1:S13, D1:D4, ID1:ID3, K1, K2) %>% 
+  gather(Signature, value, -Sample) %>% 
+  mutate(value = if_else(is.na(value), 0, value)) %>% 
+  group_by(Sample) %>% mutate(pct = value/sum(value) *100) %>%
+  ungroup()    %>% 
+  # normalized for each signature
+  group_by(Signature) %>% 
+  mutate(pct_median_scalePerSig = pct - median(pct, na.rm = T),
+         pct_range_scalePerSig = scale_range_0_1(pct),
+         pct_median_mad_scalePerSig = strict_scale_to_median(pct)) %>% 
+  ungroup()  %>% 
+  # recalculate pct in each mut type
+    mutate(MutType = if_else(grepl('^S', Signature), 'SBS', if_else(grepl('^D', Signature), 'DBS', if_else(grepl('^ID', Signature), 'Indel', 'Kataegis')))) %>% 
+  group_by(Sample, MutType) %>% mutate(pct_muttype = value/sum(value) *100) %>%
+  ungroup() %>% group_by(MutType) %>% 
+  mutate(pct_median_scalePerMutType = pct - median(pct_muttype, na.rm = T),
+         pct_median_mad_scalePerMutType = strict_scale_to_median(pct_muttype)) %>% 
+  ungroup()
+
+write_tsv(pf %>% select(Sample,  Signature, pct_muttype) %>% spread(Signature, pct_muttype, fill = 0), paste0( outdir, 'Signature.exposure_pct_byMutClass.tsv' ))
+
+stat_dominant = pf %>% group_by(Signature) %>% summarise(N_sample = sum(pct>10, na.rm = T)) # a relative contribution of at least 10% in minimally 10 cases and as such were considered dominant signatures, 
+
+```
+
+
+
+
+```{r plot by absolut pct / total mut + sacel by row}
+pf_pct_scale =
+  pf %>% 
+  select(Sample, pct_scale = pct, Signature) %>% 
+  spread(Sample, pct_scale, fill = 0) %>%
+  column_to_rownames('Signature')
+
+annot_sample = df_sum_f %>%  select(Sample,Subtype) %>% column_to_rownames('Sample')
+
+pheatmap(pf_pct_scale, 
+         scale = 'row',
+         annotation_col = annot_sample, show_colnames = F,        
+         clustering_distance_cols = "maximum", clustering_method = 'ward.D' ,
+         annotation_colors = list(Subtype = col_select_subtype))
+
+
+
+scale_rows_winsor = function(x){
+  # 1. mean and sd
+  m = apply(x, 1, mean, na.rm = TRUE)
+  s = apply(x, 1, sd, na.rm = TRUE)
+  
+  # 2.  Z-score 
+  x_scaled = (x - m) / s
+  
+  # 3. Winsorization
+  res = t(apply(x_scaled, 1, function(row) {
+    lim = quantile(row, probs = c(0.05, 0.95), na.rm = TRUE)
+    row[row < lim[1]] = lim[1]
+    row[row > lim[2]] = lim[2]
+    return(row)
+  }))
+  
+  return(res)
+}
+
+
+pf_pct_scale_row = scale_rows_winsor(pf_pct_scale)
+rownames(pf_pct_scale_row) = sig_labels[rownames(pf_pct_scale_row)] # annot etiolgoy
+
+palette_length <- 100
+# colors <- colorRampPalette(rev(brewer.pal(n = 7, name =  "RdYlBu")))(palette_length)
+colors <- colorRampPalette(c("gold", "black", "red"))(palette_length)
+
+breaks <- c(seq(min(pf_pct_scale_row), 0, length.out = ceiling(palette_length/2) + 1), 
+               seq(max(pf_pct_scale_row)/palette_length, max(pf_pct_scale_row), length.out = floor(palette_length/2)))
+
+
+pdf(file = paste0(outdir, '/heatmap.pct_zscore.pdf'), w = 8, h = 4)
+res <- pheatmap::pheatmap(pf_pct_scale_row, 
+         annotation_col = annot_sample, show_colnames = F,
+         breaks  = breaks,
+         color = colors,
+          cutree_cols = 9, 
+         clustering_distance_rows  = "euclidean",
+         clustering_distance_cols = "euclidean",
+         clustering_method = 'ward.D' ,
+         annotation_colors = list(Subtype = col_select_subtype))
+dev.off()
+
+
+
+# export cluster to sample
+order_sample =res$tree_col$labels[res$tree_col$order]
+cluster_sample = data.frame(cutree(res$tree_col, k = 9))
+names(cluster_sample) = 'Cluster'
+
+df_smp_annt =cluster_sample %>% rownames_to_column('Sample') %>% 
+  arrange(match(Sample, order_sample)) %>% 
+  mutate(new_Cluster_id = str_c('C', as.integer(factor(Cluster, levels = unique(Cluster))))) %>%
+  left_join(annot_sample %>% rownames_to_column('Sample')) 
+
+write_tsv(df_smp_annt, paste0(outdir, '/heatmap.pct_zscore.cluster.xls'))
+
+
+```
+
+DBS & Kataegis mutations is few in total mutations, this may lead to less difference of these signatures among samples.  
+
+## Barplot
+```{r stat_cluster_subtype}
+stat_clust = df_smp_annt %>% group_by(new_Cluster_id) %>% mutate(Total_sample = n()) %>% 
+  ungroup() %>% select(Sample, new_Cluster_id, Subtype, Total_sample) %>% 
+  gather(content, factor, -Sample, -new_Cluster_id, -Total_sample) %>% 
+  group_by(new_Cluster_id, Total_sample, content,factor) %>% summarise(N_sample = n_distinct(Sample)) %>% 
+  mutate(pct_sample = N_sample/Total_sample * 100) %>% 
+  ungroup()
+
+# barplot
+ggbarplot(stat_clust %>% filter(content == 'Subtype') %>% ungroup() %>%  arrange(new_Cluster_id, -pct_sample), 
+          x = 'new_Cluster_id', y = 'pct_sample', fill = 'factor', palette = col_select_subtype)
+
+eoffice::topptx(last_plot(), filename = paste0(outdir,'plot.pptx'), w = 4, h = 3 ,append = T )
+
+
+
+
+```
